@@ -104,6 +104,7 @@ open ~/light-recorder/app-mac/LightRec.app   # ← clone した場所に読み�
 | 録画開始ボタンが押せない／開始できない | 権限が付与されているか確認し、アプリを再起動。ad-hoc 署名で再ビルドした直後なら TCC がリセットされている（手順3の注意）。直らなければ `tccutil reset ScreenCapture com.example.lightrec` と `tccutil reset Microphone com.example.lightrec` で許可を消してから付け直す |
 | メニューバーにアイコンが出ない | `open LightRec.app` をもう一度。プロセスは `pgrep -fl LightRec` で確認できる |
 | 署名で失敗する | `security find-identity -v -p codesigning` に証明書があるか確認。なければ Xcode の Settings > Accounts で Apple ID を追加すると Apple Development 証明書が発行される |
+| ビルドが `Operation not permitted` で失敗する | コードではなく書き込み権限の問題。`.build` を消して再実行する（`rm -rf app-mac/.build`）。リポジトリが ~/Documents 配下にある場合は macOS の保護（TCC）でも起きる。`build-app.sh` は成果物を ~/Library/Caches に置くのでこの影響を受けない |
 
 ## 構成
 

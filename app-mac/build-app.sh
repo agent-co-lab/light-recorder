@@ -4,12 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-swift build -c release
+# ビルド成果物はリポジトリの外（~/Library/Caches）に置く。
+# リポジトリを ~/Documents 配下に置くと macOS の保護（TCC）で書き込みが
+# "Operation not permitted" になることがあるのと、壊れた .build に
+# 引きずられないようにするため。場所は LIGHTREC_SCRATCH で上書き可能。
+SCRATCH="${LIGHTREC_SCRATCH:-$HOME/Library/Caches/LightRec/build}"
+swift build -c release --scratch-path "$SCRATCH"
+BIN_PATH="$(swift build -c release --scratch-path "$SCRATCH" --show-bin-path)"
 
 APP=LightRec.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/LightRec "$APP/Contents/MacOS/LightRec"
+cp "$BIN_PATH/LightRec" "$APP/Contents/MacOS/LightRec"
 cp Info.plist "$APP/Contents/Info.plist"
 cp AppIcon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
