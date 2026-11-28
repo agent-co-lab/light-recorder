@@ -50,11 +50,11 @@ enum MenuBarPopover {
     /// - 呼び出しは「こちらで閉じた」ことを把握している場合に限る
     ///   （Recorder の shouldReopenPopoverAfterPicker で管理する）
     /// - 候補がちょうど1つに特定できない場合は、誤爆を避けて何もしない
-    ///   （print ログだけ出す）
+    ///   （AppLog へログだけ出す）
     static func reopen() {
         let buttons = statusBarButtons()
         guard buttons.count == 1, let button = buttons.first else {
-            print("[LightRec] popover reopen skipped: NSStatusBarButton candidates = \(buttons.count)")
+            AppLog.log("[LightRec] popover reopen skipped: NSStatusBarButton candidates = \(buttons.count)")
             return
         }
         button.performClick(nil)

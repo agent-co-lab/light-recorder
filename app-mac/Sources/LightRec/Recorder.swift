@@ -345,7 +345,7 @@ final class Recorder: ObservableObject {
                 let content = try await CaptureEngine.fetchShareableContent()
                 let target = try CaptureTargetResolver.resolve(selection, in: content)
                 // 寸法決定の計装（Issue #17）: 決定寸法とその内訳を1回だけ出す
-                print(target.dimensionLogLine)
+                AppLog.log(target.dimensionLogLine)
 
                 // 画質係数の決定（Issue #31）: セッション開始時に1回だけ
                 // 解決し、エンコーダへ明示的に渡す。UserDefaults の実験用
@@ -354,12 +354,12 @@ final class Recorder: ObservableObject {
                 let bpp = Settings.resolveVideoBitsPerPixel()
                 self.sessionVideoBitsPerPixel = bpp
                 if bpp.source == .invalidOverrideFallback {
-                    print("[LightRec] video bpp override invalid raw=\(bpp.rawOverride ?? .nan) -> fallback to default \(Settings.videoBitsPerPixel)")
+                    AppLog.log("[LightRec] video bpp override invalid raw=\(bpp.rawOverride ?? .nan) -> fallback to default \(Settings.videoBitsPerPixel)")
                 }
                 let averageBitRateBps = Settings.videoAverageBitRateBps(
                     width: target.pixelWidth, height: target.pixelHeight, bitsPerPixel: bpp.value
                 )
-                print("[LightRec] video bpp=\(bpp.value) source=\(bpp.sourceLabel) avgBitRate=\(String(format: "%.2f", Double(averageBitRateBps) / 1_000_000))Mbps")
+                AppLog.log("[LightRec] video bpp=\(bpp.value) source=\(bpp.sourceLabel) avgBitRate=\(String(format: "%.2f", Double(averageBitRateBps) / 1_000_000))Mbps")
 
                 let outputURL = try Self.makeOutputURL()
                 let writer = try MovieWriter(outputURL: outputURL, videoWidth: target.pixelWidth, videoHeight: target.pixelHeight)
@@ -475,7 +475,7 @@ final class Recorder: ObservableObject {
                         let fileBytes = Int64((try? savedURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
                         if let bpp = self.sessionVideoBitsPerPixel, fileBytes > 0, recordedSeconds > 0 {
                             let avgMbps = Double(fileBytes) * 8 / recordedSeconds / 1_000_000
-                            print("[LightRec] recorded bpp=\(bpp.value) source=\(bpp.sourceLabel) size=\(fileBytes)bytes (\(String(format: "%.2f", Double(fileBytes) / 1_000_000))MB) duration=\(String(format: "%.1f", recordedSeconds))s avgBitRate=\(String(format: "%.2f", avgMbps))Mbps file=\(savedURL.lastPathComponent)")
+                            AppLog.log("[LightRec] recorded bpp=\(bpp.value) source=\(bpp.sourceLabel) size=\(fileBytes)bytes (\(String(format: "%.2f", Double(fileBytes) / 1_000_000))MB) duration=\(String(format: "%.1f", recordedSeconds))s avgBitRate=\(String(format: "%.2f", avgMbps))Mbps file=\(savedURL.lastPathComponent)")
                         }
                         self.promptRemuxAfterRecording(savedURL: savedURL)
                     }
