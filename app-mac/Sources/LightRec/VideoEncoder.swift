@@ -20,10 +20,15 @@ final class VideoEncoder {
     private var session: VTCompressionSession?
     private let width: Int32
     private let height: Int32
+    /// 画質係数（bpp）。セッション開始時に Recorder が解決した値を
+    /// 受け取る（Issue #31: UserDefaults 上書きを含む）。ここでは
+    /// UserDefaults を読まず、渡された値だけを使う。
+    private let bitsPerPixel: Double
 
-    init(width: Int, height: Int) throws {
+    init(width: Int, height: Int, bitsPerPixel: Double) throws {
         self.width = Int32(width)
         self.height = Int32(height)
+        self.bitsPerPixel = bitsPerPixel
 
         var created: VTCompressionSession?
         let status = VTCompressionSessionCreate(
@@ -58,9 +63,9 @@ final class VideoEncoder {
         // 品質ベースVBR＋上限（ADR-0007）: 平均目標と、1秒窓の瞬間上限を併用する。
         // ビットレートは自寸法（＝録画対象の実ピクセル）から解像度連動で決める
         // （Issue #1: 固定値では Retina 級の面積でビット不足になり低画質に見える）。
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: Settings.videoAverageBitRateBps(width: width, height: height)))
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: Settings.videoAverageBitRateBps(width: width, height: height, bitsPerPixel: bitsPerPixel)))
         let dataRateLimits: [NSNumber] = [
-            NSNumber(value: Settings.videoDataRateLimitBytesPerSecond(width: width, height: height)),
+            NSNumber(value: Settings.videoDataRateLimitBytesPerSecond(width: width, height: height, bitsPerPixel: bitsPerPixel)),
             NSNumber(value: 1.0),
         ]
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_DataRateLimits, value: dataRateLimits as CFArray)
