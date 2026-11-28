@@ -96,6 +96,18 @@ enum Settings {
     /// 表示サイズの約4倍で、Retina 表示でも輪郭が潰れない程度。
     static let chipThumbnailMaxWidth = 224
 
+    // MARK: 対象ピッカーのウィンドウサイズ（FR-18 / Issue #22）
+
+    /// ピッカーの既定サイズ [pt]。初版（約700×520）では実機で小さく
+    /// 見づらかったため拡大した（Issue #22）。グリッド列数（2/3/3）は
+    /// 変えず、カードとサムネイルがそのまま大きくなる形にする。
+    static let pickerDefaultWidth: CGFloat = 880
+    static let pickerDefaultHeight: CGFloat = 620
+
+    /// ピッカーの最小サイズ [pt]（リサイズの下限。初版の既定サイズ相当）。
+    static let pickerMinWidth: CGFloat = 700
+    static let pickerMinHeight: CGFloat = 500
+
     // MARK: 後変換（通常MP4へのリマックス）
 
     /// 変換後ファイル名の接尾辞: 元ファイル名 + この接尾辞 + ".mp4"。

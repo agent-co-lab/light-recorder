@@ -158,6 +158,7 @@ final class TargetPickerModel: ObservableObject {
             do {
                 let content = try await CaptureEngine.fetchShareableContent()
                 guard generation == reloadGeneration else { return }
+                Self.logDisplays(content)
                 recorder?.updateTargetOptions(from: content)
                 buildCards(from: content)
                 // 再検証で選択が付け替わっていたら追随する。一覧に無い選択は
@@ -190,10 +191,32 @@ final class TargetPickerModel: ObservableObject {
         onFinish?()
     }
 
+    /// ディスプレイ列挙の計装（Issue #23）: ピッカーを開くたびに、
+    /// SCShareableContent が返したディスプレイ全件について displayID と
+    /// 名前解決（NSScreen 対応付け）の成否を出す（寸法決定ログと同じ
+    /// `[LightRec]` 接頭辞の流儀）。
+    /// 仮想ディスプレイが画面全体タブに出ない場合の切り分け用:
+    /// - ログにその displayID 自体が無い → OS が列挙していない
+    ///   （アプリ側では出せない）
+    /// - ログにあるのにカードが無い → アプリ側のカード構築の問題
+    /// カード構築（buildCards）と Recorder の一覧構築は displays を
+    /// 全件そのまま使う実装で、落とす経路は無いことをコードで確認済み。
+    private static func logDisplays(_ content: SCShareableContent) {
+        print("[LightRec] shareable displays count=\(content.displays.count)")
+        for display in content.displays {
+            let matchedName = display.screenMatchedName
+            let frameW = Int(display.frame.width.rounded())
+            let frameH = Int(display.frame.height.rounded())
+            print("[LightRec] display id=\(display.displayID) name=\(matchedName ?? "unresolved") screenMatch=\(matchedName != nil) frame=\(frameW)x\(frameH)")
+        }
+    }
+
     private func buildCards(from content: SCShareableContent) {
         // 画面全体: SCShareableContent.displays をそのまま出す。仮想ディスプレイも
         // OS からは通常のディスプレイとして列挙されるため特別扱いしない
         // （存在すれば複数でも出るし、なければ出ない）。
+        // 名前解決に失敗しても displayName 側でフォールバック名が付くため、
+        // ここでディスプレイを落とすことはない（Issue #23）。
         displayCards = content.displays.map { display in
             let size = CaptureTarget.pixelSize(of: display)
             return TargetCard(
@@ -278,7 +301,15 @@ struct TargetPickerView: View {
             Divider()
             footer
         }
-        .frame(width: 700, height: 520)
+        // ウィンドウのリサイズに追随する（既定・最小サイズは Settings、Issue #22）
+        .frame(
+            minWidth: Settings.pickerMinWidth,
+            idealWidth: Settings.pickerDefaultWidth,
+            maxWidth: .infinity,
+            minHeight: Settings.pickerMinHeight,
+            idealHeight: Settings.pickerDefaultHeight,
+            maxHeight: .infinity
+        )
     }
 
     // MARK: タブ（モック: 3つの等幅タブ、アクティブは青地）
@@ -528,11 +559,22 @@ private struct SelectableCardModifier: ViewModifier {
 final class TargetPickerWindowController {
     private let model: TargetPickerModel
     private var window: NSWindow?
+    /// ウィンドウの×で閉じられたことを検知するデリゲート（下記）。
+    private let windowCloseDelegate = PickerWindowCloseDelegate()
+
+    /// ピッカーが閉じたときに呼ばれる（確定／キャンセル／×のすべてを
+    /// ここに集約する）。Recorder がポップオーバーの再表示に使う（Issue #22）。
+    /// 録画開始経由で閉じた場合も通知自体は行くが、再表示するかどうかは
+    /// Recorder 側の状態（こちらでポップオーバーを閉じたか）で判断する。
+    var onPickerClosed: (() -> Void)?
 
     init(recorder: Recorder) {
         model = TargetPickerModel(recorder: recorder)
         model.onFinish = { [weak self] in
             self?.close()
+        }
+        windowCloseDelegate.onWillClose = { [weak self] in
+            self?.onPickerClosed?()
         }
     }
 
@@ -546,18 +588,28 @@ final class TargetPickerWindowController {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// ピッカーを閉じ、閉じたことを onPickerClosed で通知する。
+    /// orderOut で閉じるため windowWillClose は発火せず、通知はここから
+    /// 一回だけ行く（×経由は PickerWindowCloseDelegate からの一回だけ）。
     func close() {
         window?.orderOut(nil)
+        onPickerClosed?()
     }
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 520),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(
+                x: 0, y: 0,
+                width: Settings.pickerDefaultWidth,
+                height: Settings.pickerDefaultHeight
+            ),
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "録画対象を選ぶ"
+        window.delegate = windowCloseDelegate
+        window.minSize = NSSize(width: Settings.pickerMinWidth, height: Settings.pickerMinHeight)
         window.contentView = NSHostingView(rootView: TargetPickerView(model: model))
         // 閉じても破棄せず再利用する（次に開くときに一覧を取り直す）
         window.isReleasedWhenClosed = false
@@ -565,5 +617,17 @@ final class TargetPickerWindowController {
         // （赤枠オーバーレイと同じ手当て。実機確認は VERIFICATION.md の項目）
         window.sharingType = .none
         return window
+    }
+}
+
+/// ピッカーウィンドウのクローズ検知専用デリゲート（×ボタンで閉じられた場合）。
+/// 本体（TargetPickerWindowController）が @MainActor のため、NSWindowDelegate
+/// の受け口はこの小さなオブジェクトに分ける。windowWillClose はメイン
+/// スレッドで呼ばれる。
+private final class PickerWindowCloseDelegate: NSObject, NSWindowDelegate {
+    var onWillClose: (() -> Void)?
+
+    func windowWillClose(_ notification: Notification) {
+        onWillClose?()
     }
 }
