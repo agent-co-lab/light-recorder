@@ -19,14 +19,33 @@ enum Settings {
 
     // MARK: エンコーダ（VideoToolbox）
 
-    /// 平均ビットレート目標 [bit/s]。ADR-0007: 品質ベースVBR（上限つき）。
-    /// 会議画面は静止が多いため、実測（Meet 50分≈500MB≒1.3Mbps）より少し上に置く。
-    /// 上げると: 文字が読みやすくなる代わりにファイルが太る。
-    static let videoAverageBitRateBps = 4_000_000
+    /// 1ピクセル・1フレームあたりのビット数（画面コンテンツ向け係数）。
+    /// 平均ビットレートは「幅×高さ×fps×この係数」で解像度連動に決める
+    /// （Issue #1、ADR-0007 の品質ベースVBR）。固定値だと Retina 級の面積に
+    /// 対してビットが不足し、文字が潰れて低画質に見えるため連動させる。
+    /// 上げる = 文字が鮮明になるがファイルが太る。下げる = ファイルは細るが
+    /// 文字の多い画面で潰れやすくなる。
+    static let videoBitsPerPixel = 0.08
+
+    /// 解像度連動で求めた平均ビットレートの下限 [bit/s]。
+    /// 小さいウィンドウでも文字の可読性を保つための床。
+    static let videoMinBitRateBps = 2_000_000
+
+    /// 解像度連動で求めた平均ビットレートの上限 [bit/s]。
+    /// 巨大な画面でもファイルサイズが際限なく太らないための天井。
+    static let videoMaxBitRateBps = 32_000_000
+
+    /// 平均ビットレート目標 [bit/s] を出力寸法から決める（解像度連動、ADR-0007）。
+    static func videoAverageBitRateBps(width: Int, height: Int) -> Int {
+        let raw = Double(width) * Double(height) * Double(fps) * videoBitsPerPixel
+        return Int(min(max(raw, Double(videoMinBitRateBps)), Double(videoMaxBitRateBps)))
+    }
 
     /// 瞬間ビットレート上限 [byte/s]（DataRateLimits の1秒窓）。
-    /// 画面遷移の瞬間にだけビットを許し、平常時のサイズ増を抑える。
-    static let videoDataRateLimitBytesPerSecond = 1_500_000
+    /// 平均の1.5倍とし、画面遷移の瞬間にだけビットを許して平常時のサイズ増を抑える。
+    static func videoDataRateLimitBytesPerSecond(width: Int, height: Int) -> Int {
+        Int(Double(videoAverageBitRateBps(width: width, height: height)) / 8.0 * 1.5)
+    }
 
     /// キーフレーム間隔 [秒]。フラグメント間隔と一致させ、各フラグメントを
     /// 先頭キーフレームで完結させる（ADR-0003）。
@@ -70,4 +89,29 @@ enum Settings {
 
     /// 変換後ファイル名の接尾辞: 元ファイル名 + この接尾辞 + ".mp4"。
     static let remuxedFileSuffix = "-standard"
+
+    // MARK: 後変換の所要時間見積り（Issue #3: 完了ダイアログの推定時間表示）
+
+    /// 推定の固定分 [秒]。セッション生成やファイルの開閉など、サイズに
+    /// 比例しない部分の見込み。
+    static let remuxEstimateBaseSeconds = 1.0
+
+    /// パススルー変換の想定スループット [byte/s]。
+    /// ストリームコピーはディスクの逐次読み書き律速で、内蔵SSDなら数百MB/s
+    /// 出るが、外付け・低速メディアも見て保守的に置いた暫定値。
+    /// 実測したらこの値を調整すること（Issue #3 の受け入れ条件）。
+    static let remuxEstimateBytesPerSecond: Double = 100_000_000
+
+    /// 推定変換時間 [秒]（ファイルサイズから）。
+    static func estimatedRemuxSeconds(fileBytes: Int64) -> TimeInterval {
+        remuxEstimateBaseSeconds + Double(fileBytes) / remuxEstimateBytesPerSecond
+    }
+
+    /// 推定時間の表示整形（例: 約10秒／約2分）。見込みなので切り上げ基調で簡潔に。
+    static func formatRemuxEstimate(_ seconds: TimeInterval) -> String {
+        if seconds < 60 {
+            return "約\(max(1, Int(seconds.rounded(.up))))秒"
+        }
+        return "約\(Int((seconds / 60).rounded(.up)))分"
+    }
 }

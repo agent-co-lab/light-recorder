@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreGraphics
 import CoreMedia
@@ -90,6 +91,10 @@ final class Recorder: ObservableObject {
     private var recordingStartedAt: Date?
     private var timer: Timer?
     private var encoderDroppedFrames = 0
+
+    // 録画範囲の赤枠オーバーレイ（Issue #2）と、その追従タイマ
+    private let borderOverlay = RecordingBorderOverlay()
+    private var borderFollowTimer: Timer?
 
     var isRecording: Bool { phase == .recording }
 
@@ -283,11 +288,16 @@ final class Recorder: ObservableObject {
                 elapsedSeconds = 0
                 phase = .recording
                 startTimer()
+                // 赤枠オーバーレイ（Issue #2）: 開始成功直後に表示し、追従を始める
+                showBorderOverlay(for: target, in: content)
+                startBorderFollowTimer(selection: selection)
             } catch CaptureError.targetUnavailable {
+                hideBorderOverlay()
                 phase = .idle
                 errorMessage = "選択した録画対象が見つかりませんでした（ウィンドウが閉じられた、またはアプリが終了した可能性があります）。対象を選び直してください。"
                 refreshCaptureTargets()
             } catch {
+                hideBorderOverlay()
                 phase = .idle
                 // SCShareableContent の取得失敗は、ほぼ画面収録の許可不足
                 errorMessage = "開始できませんでした。画面収録の許可を確認してください。（\(error.localizedDescription)）"
@@ -299,6 +309,7 @@ final class Recorder: ObservableObject {
     func stopRecording() {
         guard phase == .recording || phase == .starting else { return }
         phase = .stopping
+        hideBorderOverlay()
         timer?.invalidate()
         timer = nil
         let finalizeStartedAt = Date()
@@ -322,6 +333,12 @@ final class Recorder: ObservableObject {
                         self.errorMessage = "書き出しでエラーが発生しました: \(error.localizedDescription)"
                     }
                     self.phase = .idle
+                    // 変換確認ダイアログ（Issue #3）はファイル確定が終わってから
+                    // 出す（確定処理＝P4 をダイアログで妨げない）。書き出しエラーが
+                    // あった場合は変換対象として扱わず、ダイアログも出さない。
+                    if writer?.error == nil, let savedURL = self.lastSavedURL {
+                        self.promptRemuxAfterRecording(savedURL: savedURL)
+                    }
                 }
             }
         }
@@ -358,6 +375,68 @@ final class Recorder: ObservableObject {
             remuxTimer?.invalidate()
             remuxTimer = nil
             self.remuxer = nil
+        }
+    }
+
+    // MARK: 録画範囲の赤枠オーバーレイ（Issue #2）
+
+    private func showBorderOverlay(for target: CaptureTarget, in content: SCShareableContent) {
+        if let frame = target.frameInCGCoordinates(in: content) {
+            borderOverlay.display(frameInCGCoordinates: frame)
+        }
+    }
+
+    /// 録画中、対象の移動・リサイズに枠を追従させる。
+    /// コンテンツを再取得して選択を再解決し直す。解決できなくなったら枠だけ
+    /// 消す（録画自体の異常検知はストリーム側の onError に任せ、ここでは
+    /// 録画を止めない）。
+    private func startBorderFollowTimer(selection: CaptureTargetSelection) {
+        borderFollowTimer?.invalidate()
+        borderFollowTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.phase == .recording else { return }
+                do {
+                    let content = try await CaptureEngine.fetchShareableContent()
+                    let target = try CaptureTargetResolver.resolve(selection, in: content)
+                    if let frame = target.frameInCGCoordinates(in: content) {
+                        self.borderOverlay.display(frameInCGCoordinates: frame)
+                    } else {
+                        self.borderOverlay.hide()
+                    }
+                } catch {
+                    self.borderOverlay.hide()
+                }
+            }
+        }
+    }
+
+    private func hideBorderOverlay() {
+        borderFollowTimer?.invalidate()
+        borderFollowTimer = nil
+        borderOverlay.hide()
+    }
+
+    // MARK: 録画完了時の変換確認ダイアログ（Issue #3）
+
+    /// 録画完了直後に「通常MP4へ変換するか」を推定時間つきで確認する。
+    /// 呼ばれるのはファイル確定後（phase == .idle）であり、確定処理（SPEC.md
+    /// P4）の完了を待たせることはない。「変換する」を選んだ場合だけ既存の
+    /// 手動変換と同じ経路を実行する（自動変換ではない）。
+    private func promptRemuxAfterRecording(savedURL: URL) {
+        let fileBytes = Int64((try? savedURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        let sizeText = ByteCountFormatter.string(fromByteCount: fileBytes, countStyle: .file)
+        let estimateText = Settings.formatRemuxEstimate(Settings.estimatedRemuxSeconds(fileBytes: fileBytes))
+
+        let alert = NSAlert()
+        alert.messageText = "録画を通常MP4に変換しますか？"
+        alert.informativeText = "ファイルサイズは \(sizeText) です。このまま変換すると\(estimateText)かかります。"
+        alert.addButton(withTitle: "変換する")
+        alert.addButton(withTitle: "しない")
+        // LSUIElement（メニューバー常駐）アプリでは、前面に出さないと
+        // ダイアログが他のウィンドウの陰に埋もれる
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            remuxLastRecordingToStandardMP4()
         }
     }
 

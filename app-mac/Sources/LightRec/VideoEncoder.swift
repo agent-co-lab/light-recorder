@@ -55,10 +55,12 @@ final class VideoEncoder {
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: maxKeyFrameInterval))
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: Settings.keyframeIntervalSeconds))
 
-        // 品質ベースVBR＋上限（ADR-0007）: 平均目標と、1秒窓の瞬間上限を併用する
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: Settings.videoAverageBitRateBps))
+        // 品質ベースVBR＋上限（ADR-0007）: 平均目標と、1秒窓の瞬間上限を併用する。
+        // ビットレートは自寸法（＝録画対象の実ピクセル）から解像度連動で決める
+        // （Issue #1: 固定値では Retina 級の面積でビット不足になり低画質に見える）。
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: Settings.videoAverageBitRateBps(width: width, height: height)))
         let dataRateLimits: [NSNumber] = [
-            NSNumber(value: Settings.videoDataRateLimitBytesPerSecond),
+            NSNumber(value: Settings.videoDataRateLimitBytesPerSecond(width: width, height: height)),
             NSNumber(value: 1.0),
         ]
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_DataRateLimits, value: dataRateLimits as CFArray)
