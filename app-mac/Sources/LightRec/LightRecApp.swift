@@ -111,10 +111,24 @@ private struct MenuContentView: View {
             }
 
             if let saved = recorder.lastSavedURL, recorder.phase == .idle {
-                Text("保存先: \(saved.path)")
+                // 保存先パスは折り返して全文読めるようにする（Issue #4）。
+                // ポップアップ幅は変えず、折り返し＋選択可＋コピー/Finder で対応する。
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("保存先: \(saved.path)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    HStack(spacing: 8) {
+                        Button("パスをコピー") {
+                            copyToPasteboard(saved.path)
+                        }
+                        Button("Finderで開く") {
+                            NSWorkspace.shared.activateFileViewerSelecting([saved])
+                        }
+                    }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                }
             }
             if let finalize = recorder.lastFinalizeSeconds {
                 Text(String(format: "確定時間: %.2f 秒", finalize))
@@ -125,10 +139,18 @@ private struct MenuContentView: View {
                 remuxSection
             }
             if let message = recorder.errorMessage {
-                Text(message)
+                // エラー文も見切れないよう折り返し＋選択可にし、コピーを付ける（Issue #4）
+                HStack(alignment: .top, spacing: 6) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Button("コピー") {
+                        copyToPasteboard(message)
+                    }
                     .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(3)
+                }
             }
 
             Divider()
@@ -157,10 +179,17 @@ private struct MenuContentView: View {
             }
             .font(.caption)
             if case .failed(let message) = recorder.remuxPhase {
-                Text("変換に失敗しました: \(message)")
+                HStack(alignment: .top, spacing: 6) {
+                    Text("変換に失敗しました: \(message)")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Button("コピー") {
+                        copyToPasteboard(message)
+                    }
                     .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(3)
+                }
             }
         case .running:
             VStack(alignment: .leading, spacing: 4) {
@@ -173,7 +202,8 @@ private struct MenuContentView: View {
             Text("変換先: \(outputURL.path)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
         }
     }
 
@@ -211,6 +241,11 @@ private struct MenuContentView: View {
     private var formattedElapsed: String {
         let total = Int(recorder.elapsedSeconds)
         return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    }
+
+    private func copyToPasteboard(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
     }
 
     private func openPrivacySettings(for pane: String) {
