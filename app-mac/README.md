@@ -71,7 +71,9 @@ open "$APP"
 
 注意:
 - 署名（Bundle ID 含む）を変えると TCC の許可はリセットされる。以後は同じ署名で回すこと。
+- **ad-hoc 署名（`--sign -`）はビルドのたびに署名のアイデンティティ（cdhash）が変わる**ため、TCC からは毎回「別のアプリ」に見え、画面収録の許可が引き継がれず録画が開始できないことがある（実機で確認されたハマりどころ）。繰り返し実機テストするなら、Xcode の Apple Development 証明書（無料の Apple ID で発行可）＋固定の Bundle ID で署名すること。許可がおかしくなったら `tccutil reset ScreenCapture <Bundle ID>` で TCC 側の登録を消してから許可し直す。
 - Bundle ID は Info.plist の `com.example.lightrec`（仮）。正式な ID に変えたら再署名・再許可が必要。
+- なお、署名そのもの・証明書・TCC の許可状態・ビルドした .app はすべて Mac ローカルのもので、Git 管理対象ではない（管理対象はソースと Info.plist まで）。
 
 ### 2. 権限付与
 
