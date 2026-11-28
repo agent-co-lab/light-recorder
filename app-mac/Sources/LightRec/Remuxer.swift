@@ -12,6 +12,10 @@ import Foundation
 /// - shouldOptimizeForNetworkUse = true で moov を先頭側へ寄せ、通常MP4としての
 ///   互換性（先頭 moov を期待するプレイヤー/編集ソフト）を上げる。
 /// - 元ファイルは消さない。出力は元ファイル名 + Settings.remuxedFileSuffix + ".mp4"。
+/// - @MainActor 分離とする（呼び出し側の Recorder も @MainActor で、進捗の
+///   読み書きを同一アクタに揃える）。MainActor 分離により Sendable になり、
+///   @Sendable クロージャからの捕捉警告も出ない（Issue #15）。
+@MainActor
 final class Remuxer {
     /// 書き出しの進行率 0.0〜1.0（表示専用。KVO で更新する）。
     private(set) var progress: Float = 0
@@ -50,27 +54,22 @@ final class Remuxer {
             try FileManager.default.removeItem(at: output)
         }
 
-        session.outputURL = output
-        session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
 
         progress = 0
         progressObservation = session.observe(\.progress, options: [.new]) { [weak self] observedSession, _ in
-            self?.progress = observedSession.progress
-        }
-
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            session.exportAsynchronously {
-                switch session.status {
-                case .completed:
-                    continuation.resume()
-                case .failed, .cancelled:
-                    continuation.resume(throwing: session.error ?? RemuxerError.exportFailed)
-                default:
-                    continuation.resume(throwing: RemuxerError.exportFailed)
-                }
+            // KVO のコールバックは任意スレッドから来る。値の読み取りはその場で
+            // 行い、progress への代入は MainActor へホップさせる（Issue #15）。
+            let newProgress = observedSession.progress
+            Task { @MainActor in
+                self?.progress = newProgress
             }
         }
+
+        // 新 API（macOS 15+）: 出力先とファイル形式は引数で渡し、完了は await で
+        // 待つ（旧 exportAsynchronously / status / error は非推奨。Issue #15）。
+        // 失敗時は AVFoundation のエラーがそのまま throw される。
+        try await session.export(to: output, as: .mp4)
         progress = 1
         return output
     }
@@ -78,14 +77,11 @@ final class Remuxer {
 
 enum RemuxerError: LocalizedError {
     case cannotCreateSession
-    case exportFailed
 
     var errorDescription: String? {
         switch self {
         case .cannotCreateSession:
             return "変換セッションを作成できませんでした"
-        case .exportFailed:
-            return "通常MP4への変換に失敗しました"
         }
     }
 }

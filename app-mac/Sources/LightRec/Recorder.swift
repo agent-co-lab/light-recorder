@@ -232,7 +232,9 @@ final class Recorder: ObservableObject {
         let selection = targetSelection
         let microphoneDeviceID = selectedMicrophoneDeviceID
 
-        Task {
+        // [self] を明示する（内側のコールバックの [weak self] とキャプチャの
+        // 強さを揃え、ImplicitStrongCapture 警告を出さないため）
+        Task { [self] in
             do {
                 let engine = CaptureEngine()
                 // 対象は開始時に再取得して解決する。選択したウィンドウ/アプリが
@@ -321,7 +323,9 @@ final class Recorder: ObservableObject {
         self.encoder = nil
         self.writer = nil
 
-        Task {
+        // [self] を明示する（writer.finish の [weak self] とキャプチャの
+        // 強さを揃え、ImplicitStrongCapture 警告を出さないため）
+        Task { [self] in
             await engine?.stop()
             encoder?.finish()
             writer?.finish { [weak self] in
