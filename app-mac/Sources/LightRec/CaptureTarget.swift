@@ -25,15 +25,15 @@ enum CaptureTarget {
     case window(SCWindow)
     case application(SCRunningApplication, display: SCDisplay)
 
-    /// 出力ピクセル幅。ディスプレイ／アプリはディスプレイのピクセル寸法、
+    /// 出力ピクセル幅。ディスプレイ／アプリは表示モードの実ピクセル寸法、
     /// ウィンドウはウィンドウの実ピクセル寸法（frame はポイント単位のため換算する）。
     /// いずれも H.264 の都合で偶数へ丸める（Issue #1）。
     var pixelWidth: Int {
         switch self {
         case .display(let display):
-            return Self.evenDimension(display.width)
+            return Self.pixelSize(of: display).width
         case .application(_, let display):
-            return Self.evenDimension(display.width)
+            return Self.pixelSize(of: display).width
         case .window(let window):
             return Self.pixelSize(of: window).width
         }
@@ -42,9 +42,9 @@ enum CaptureTarget {
     var pixelHeight: Int {
         switch self {
         case .display(let display):
-            return Self.evenDimension(display.height)
+            return Self.pixelSize(of: display).height
         case .application(_, let display):
-            return Self.evenDimension(display.height)
+            return Self.pixelSize(of: display).height
         case .window(let window):
             return Self.pixelSize(of: window).height
         }
@@ -57,18 +57,105 @@ enum CaptureTarget {
         max(2, value - value % 2)
     }
 
-    /// ウィンドウの実ピクセル寸法。
-    /// SCWindow.frame はポイント単位（グローバル座標）なので、ウィンドウが属する
-    /// スクリーンの backingScaleFactor を掛けてピクセルへ換算する。
-    static func pixelSize(of window: SCWindow) -> (width: Int, height: Int) {
-        let scale = screen(forFrame: window.frame)?.backingScaleFactor
-            // TODO(実機確認): スクリーンを特定できない場合の既定値（Settings 側にも明記）。
-            // どの条件で照合に失敗するかは実機で確認し、失敗が起きるなら換算方法を見直す。
-            ?? Settings.defaultBackingScaleFactor
+    // MARK: 寸法決定（Issue #17）
+
+    /// 表示モード（CGDisplayMode）の実ピクセル寸法。
+    /// SCDisplay.width/height は単位の解釈が実機でポイント寸法に化けた疑いが
+    /// あるため（Issue #17）、寸法決定の正はこちらにする。モードが取得できない
+    /// 場合のみ nil を返し、呼び出し側が従来値へフォールバックする。
+    static func modePixelSize(of displayID: CGDirectDisplayID) -> (width: Int, height: Int)? {
+        guard let mode = CGDisplayCopyDisplayMode(displayID) else { return nil }
+        return (width: mode.pixelWidth, height: mode.pixelHeight)
+    }
+
+    /// ディスプレイの実ピクセル寸法（表示モードの実ピクセル。偶数化済み）。
+    /// モードが取れない場合のみ SCDisplay.width/height へフォールバックする。
+    static func pixelSize(of display: SCDisplay) -> (width: Int, height: Int) {
+        if let mode = modePixelSize(of: display.displayID) {
+            return (width: evenDimension(mode.width), height: evenDimension(mode.height))
+        }
+        return (width: evenDimension(display.width), height: evenDimension(display.height))
+    }
+
+    /// アクティブな全ディスプレイの ID。
+    static func activeDisplayIDs() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids
+    }
+
+    /// フレーム（CG グローバル座標）と最も大きく重なるディスプレイの ID。
+    /// SCWindow.frame も CGDisplayBounds も同じ CG 座標系なので、座標変換を
+    /// 経由せず直接重なりを判定する（Issue #17。従来は Cocoa 座標へ変換して
+    /// NSScreen と照合していた）。
+    static func displayID(forCGFrame frame: CGRect) -> CGDirectDisplayID? {
+        activeDisplayIDs().max { a, b in
+            CGDisplayBounds(a).intersection(frame).area < CGDisplayBounds(b).intersection(frame).area
+        }
+    }
+
+    /// ディスプレイの倍率（実ピクセル ÷ ポイント寸法）を幅・高さ別々に求める。
+    /// 表示モードが取れない場合は nil。
+    static func displayScale(of displayID: CGDirectDisplayID) -> (x: CGFloat, y: CGFloat)? {
+        guard let mode = modePixelSize(of: displayID) else { return nil }
+        let bounds = CGDisplayBounds(displayID)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        return (x: CGFloat(mode.width) / bounds.width, y: CGFloat(mode.height) / bounds.height)
+    }
+
+    /// ウィンドウの実ピクセル寸法と、採用した倍率（幅・高さ別）。
+    /// SCWindow.frame はポイント単位（CG グローバル座標）なので、ウィンドウが
+    /// 属するディスプレイの倍率を掛けてピクセルへ換算する。倍率の決定順:
+    /// 1. 属するディスプレイ（CG 座標で特定）の表示モード実ピクセル ÷ bounds
+    /// 2. NSScreen の backingScaleFactor（従来方式）
+    /// 3. Settings.defaultBackingScaleFactor
+    static func pixelSize(of window: SCWindow) -> (width: Int, height: Int, scaleX: CGFloat, scaleY: CGFloat) {
+        var scaleX = Settings.defaultBackingScaleFactor
+        var scaleY = Settings.defaultBackingScaleFactor
+        if let displayID = displayID(forCGFrame: window.frame),
+           let scale = displayScale(of: displayID) {
+            scaleX = scale.x
+            scaleY = scale.y
+        } else if let screenScale = screen(forFrame: window.frame)?.backingScaleFactor {
+            scaleX = screenScale
+            scaleY = screenScale
+        }
         return (
-            width: evenDimension(Int((window.frame.width * scale).rounded())),
-            height: evenDimension(Int((window.frame.height * scale).rounded()))
+            width: evenDimension(Int((window.frame.width * scaleX).rounded())),
+            height: evenDimension(Int((window.frame.height * scaleY).rounded())),
+            scaleX: scaleX,
+            scaleY: scaleY
         )
+    }
+
+    /// 録画開始時の計装ログ1行（Issue #17）。
+    /// 「録画寸法がポイント寸法に化ける」問題の切り分け用に、対象のフレーム・
+    /// 採用した倍率・決定したピクセル寸法（ディスプレイ対象では displayID と
+    /// 表示モードの実ピクセルも）を出す。pixelWidth/pixelHeight は複数回
+    /// 呼ばれるため、ログ出力は Recorder が解決直後にこれを1回だけ print する。
+    var dimensionLogLine: String {
+        switch self {
+        case .display(let display):
+            let size = Self.pixelSize(of: display)
+            let mode = Self.modePixelSize(of: display.displayID)
+                .map { "\($0.width)x\($0.height)" } ?? "unavailable"
+            return "[LightRec] target=display displayID=\(display.displayID) modePixel=\(mode) pixel=\(size.width)x\(size.height)"
+        case .application(let app, let display):
+            let size = Self.pixelSize(of: display)
+            let mode = Self.modePixelSize(of: display.displayID)
+                .map { "\($0.width)x\($0.height)" } ?? "unavailable"
+            return "[LightRec] target=application app=\(app.bundleIdentifier) displayID=\(display.displayID) modePixel=\(mode) pixel=\(size.width)x\(size.height)"
+        case .window(let window):
+            let size = Self.pixelSize(of: window)
+            let frameW = Int(window.frame.width.rounded())
+            let frameH = Int(window.frame.height.rounded())
+            let scale = size.scaleX == size.scaleY
+                ? String(format: "%.2f", size.scaleX)
+                : String(format: "%.2fx%.2f", size.scaleX, size.scaleY)
+            return "[LightRec] target=window frame=\(frameW)x\(frameH) scale=\(scale) pixel=\(size.width)x\(size.height)"
+        }
     }
 
     /// 録画対象の現在の範囲（CG グローバル座標 [pt]、左上原点）。

@@ -242,6 +242,8 @@ final class Recorder: ObservableObject {
                 // 終わる（黙って全画面で録り始めることはしない）。
                 let content = try await CaptureEngine.fetchShareableContent()
                 let target = try CaptureTargetResolver.resolve(selection, in: content)
+                // 寸法決定の計装（Issue #17）: 決定寸法とその内訳を1回だけ出す
+                print(target.dimensionLogLine)
 
                 let outputURL = try Self.makeOutputURL()
                 let writer = try MovieWriter(outputURL: outputURL, videoWidth: target.pixelWidth, videoHeight: target.pixelHeight)
