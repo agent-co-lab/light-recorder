@@ -15,5 +15,6 @@
 | [ADR-0009](0009-ci-minutes-conservation-free-plan.md) | CI は無料枠の分数を節約する（Linux はパス限定の自動実行、macOS は手動実行のみ） | Accepted |
 | [ADR-0010](0010-capture-target-and-mic-selection.md) | 録画対象とマイクはアプリ内で列挙して選択し、開始時に再解決する | Accepted |
 | [ADR-0011](0011-thumbnail-target-picker.md) | 対象選択UIをサムネイルピッカー（別パネル＋SCScreenshotManager）にする | Accepted |
+| [ADR-0012](0012-bpp-coefficient-003-measured.md) | 画質係数（bpp）の既定値を実測比較で 0.03 に決定する | Accepted |
 
 未決事項（ADR化は決定してから）: SPEC.md §11 の D2 の最終確認状況、D3（音声トラック分離かミックスか）、D5（保存先・命名規則）。
