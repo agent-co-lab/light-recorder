@@ -233,12 +233,12 @@ final class TargetPickerModel: ObservableObject {
     /// カード構築（buildCards）と Recorder の一覧構築は displays を
     /// 全件そのまま使う実装で、落とす経路は無いことをコードで確認済み。
     private static func logDisplays(_ content: SCShareableContent) {
-        print("[LightRec] shareable displays count=\(content.displays.count)")
+        AppLog.log("[LightRec] shareable displays count=\(content.displays.count)")
         for display in content.displays {
             let matchedName = display.screenMatchedName
             let frameW = Int(display.frame.width.rounded())
             let frameH = Int(display.frame.height.rounded())
-            print("[LightRec] display id=\(display.displayID) name=\(matchedName ?? "unresolved") screenMatch=\(matchedName != nil) frame=\(frameW)x\(frameH)")
+            AppLog.log("[LightRec] display id=\(display.displayID) name=\(matchedName ?? "unresolved") screenMatch=\(matchedName != nil) frame=\(frameW)x\(frameH)")
         }
     }
 
@@ -252,7 +252,7 @@ final class TargetPickerModel: ObservableObject {
     /// - ダンプにあるのにカードが無い → フィルタ側の問題で、続けて出る
     ///   除外ログ（logExcludedWindows）の reason と突き合わせられる
     private static func logAllWindows(_ content: SCShareableContent) {
-        print("[LightRec] shareable windows count=\(content.windows.count)")
+        AppLog.log("[LightRec] shareable windows count=\(content.windows.count)")
         for window in content.windows {
             let appName = window.owningApplication?.applicationName ?? "不明なアプリ"
             let bundleID = window.owningApplication?.bundleIdentifier ?? "unknown"
@@ -261,7 +261,7 @@ final class TargetPickerModel: ObservableObject {
             let y = Int(frame.origin.y.rounded())
             let w = Int(frame.width.rounded())
             let h = Int(frame.height.rounded())
-            print("[LightRec] window title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) frame=\(x),\(y) \(w)x\(h)")
+            AppLog.log("[LightRec] window title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) frame=\(x),\(y) \(w)x\(h)")
         }
     }
 
@@ -274,12 +274,12 @@ final class TargetPickerModel: ObservableObject {
     private static func logExcludedWindows(_ content: SCShareableContent) {
         let excluded = CaptureTargetCatalog.excludedWindows(from: content)
         guard !excluded.isEmpty else { return }
-        print("[LightRec] windows excluded count=\(excluded.count)")
+        AppLog.log("[LightRec] windows excluded count=\(excluded.count)")
         for entry in excluded {
             let window = entry.window
             let appName = window.owningApplication?.applicationName ?? "不明なアプリ"
             let bundleID = window.owningApplication?.bundleIdentifier ?? "unknown"
-            print("[LightRec] window excluded title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) reason=\(entry.reason)")
+            AppLog.log("[LightRec] window excluded title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) reason=\(entry.reason)")
         }
     }
 

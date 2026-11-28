@@ -134,7 +134,7 @@ enum CaptureTarget {
     /// 「録画寸法がポイント寸法に化ける」問題の切り分け用に、対象のフレーム・
     /// 採用した倍率・決定したピクセル寸法（ディスプレイ対象では displayID と
     /// 表示モードの実ピクセルも）を出す。pixelWidth/pixelHeight は複数回
-    /// 呼ばれるため、ログ出力は Recorder が解決直後にこれを1回だけ print する。
+    /// 呼ばれるため、ログ出力は Recorder が解決直後にこれを1回だけ AppLog へ出す。
     var dimensionLogLine: String {
         switch self {
         case .display(let display):
