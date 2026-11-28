@@ -54,6 +54,59 @@ final class Recorder: ObservableObject {
     /// 現在の選択（IDのみ保持。実体は開始時に再取得して解決する）
     @Published var targetSelection: CaptureTargetSelection = .display(0)
 
+    // MARK: 対象ピッカーとチップ表示（FR-18）
+
+    /// 対象ピッカーのウィンドウ管理（初回表示時に生成）。
+    private var targetPickerController: TargetPickerWindowController?
+
+    /// ポップオーバーのチップ行に出す、現在の選択のサムネイル。
+    /// アプリ選択では nil（代わりに targetChipIcon を出す）。
+    /// 一覧を取り直すたびに撮り直す（updateTargetOptions 経由）。
+    @Published private(set) var targetChipThumbnail: NSImage?
+    /// チップ行に出す、現在の選択のアプリアイコン（ウィンドウ／アプリ選択時）。
+    @Published private(set) var targetChipIcon: NSImage?
+
+    /// チップ行の1行目（タイトル）。一覧に見つからなければ種別の汎用文言。
+    var targetChipTitle: String {
+        switch targetSelection {
+        case .display(let displayID):
+            return displayOptions.first { $0.displayID == displayID }?.displayName ?? "ディスプレイ"
+        case .window(let windowID):
+            return windowOptions.first { $0.windowID == windowID }?.title ?? "ウィンドウ"
+        case .application(let bundleIdentifier, let processID):
+            return applicationOptions.first {
+                $0.bundleIdentifier == bundleIdentifier && $0.processID == processID
+            }?.applicationName ?? "アプリ"
+        }
+    }
+
+    /// チップ行の2行目（アプリ名・種別）。モックの「ターミナル ・ ウィンドウ」形式。
+    var targetChipSubtitle: String {
+        switch targetSelection {
+        case .display:
+            return "画面全体"
+        case .window(let windowID):
+            let appName = windowOptions.first { $0.windowID == windowID }?
+                .owningApplication?.applicationName
+            return appName.map { "\($0) ・ ウィンドウ" } ?? "ウィンドウ"
+        case .application:
+            return "アプリ"
+        }
+    }
+
+    /// 対象ピッカーを開く（開くたびに一覧とサムネイルを取り直す）。
+    func showTargetPicker() {
+        if targetPickerController == nil {
+            targetPickerController = TargetPickerWindowController(recorder: self)
+        }
+        targetPickerController?.show()
+    }
+
+    /// 対象ピッカーを閉じる（録画開始時に開いたままにしないため）。
+    func closeTargetPicker() {
+        targetPickerController?.close()
+    }
+
     // MARK: マイクの選択（FR-03）
 
     @Published private(set) var microphoneOptions: [MicrophoneOption] = [
@@ -116,16 +169,48 @@ final class Recorder: ObservableObject {
         Task {
             do {
                 let content = try await CaptureEngine.fetchShareableContent()
-                displayOptions = content.displays
-                windowOptions = CaptureTargetCatalog.usableWindows(from: content)
-                applicationOptions = CaptureTargetCatalog.usableApplications(from: content)
-                targetSelection = validatedSelection()
+                updateTargetOptions(from: content)
             } catch {
                 // 画面収録の許可がない等。一覧は空のままにし、案内表示に任せる
                 displayOptions = []
                 windowOptions = []
                 applicationOptions = []
+                targetChipThumbnail = nil
+                targetChipIcon = nil
             }
+        }
+    }
+
+    /// 取得済みの SCShareableContent で一覧スナップショットを更新する。
+    /// 対象ピッカー（FR-18）が自分の取得結果をこちらへも反映するために使う
+    /// （二重取得を避け、ピッカーとポップオーバーで一覧を一致させる）。
+    /// あわせてチップ行のサムネイル／アイコンも撮り直す。
+    func updateTargetOptions(from content: SCShareableContent) {
+        displayOptions = content.displays
+        windowOptions = CaptureTargetCatalog.usableWindows(from: content)
+        applicationOptions = CaptureTargetCatalog.usableApplications(from: content)
+        targetSelection = validatedSelection()
+        refreshTargetChip(from: content)
+    }
+
+    /// チップ行のサムネイルとアイコンを、現在の選択に合わせて取り直す。
+    /// サムネイル撮影は非同期に行い、届いたら差し替える（失敗時は nil のまま
+    /// プレースホルダ表示になる）。
+    private func refreshTargetChip(from content: SCShareableContent) {
+        switch targetSelection {
+        case .window(let windowID):
+            targetChipIcon = content.windows.first { $0.windowID == windowID }?
+                .owningApplication.flatMap { AppIconProvider.icon(forProcessID: $0.processID) }
+        case .application(_, let processID):
+            targetChipIcon = AppIconProvider.icon(forProcessID: processID)
+        case .display:
+            targetChipIcon = nil
+        }
+        let selection = targetSelection
+        Task {
+            targetChipThumbnail = await TargetThumbnail.capture(
+                for: selection, in: content, maxWidth: Settings.chipThumbnailMaxWidth
+            )
         }
     }
 
@@ -220,6 +305,8 @@ final class Recorder: ObservableObject {
 
     func startRecording() {
         guard phase == .idle else { return }
+        // 対象ピッカーが開いたまま録画が始まらないようにする（FR-18）
+        closeTargetPicker()
         phase = .starting
         errorMessage = nil
         lastFinalizeSeconds = nil
