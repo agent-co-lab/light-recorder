@@ -18,6 +18,30 @@ struct LightRecApp: App {
     }
 }
 
+/// MenuBarExtra（.window スタイル）のポップオーバーを閉じるヘルパー（FR-17 / Issue #18）。
+///
+/// SwiftUI の MenuBarExtra には開閉を操作する公式 API がないため、NSApp.windows
+/// からポップオーバー本体のパネルを特定して orderOut する。誤って他の
+/// ウィンドウを閉じないよう、対象は次をすべて満たすものに限る:
+/// - 表示中（isVisible）である
+/// - NSPanel である（メニューバーのステータス項目ウィンドウ等は NSPanel ではない）
+/// - 赤枠パネルではない（呼び出し側が実体を渡して同一性で除外する。赤枠は
+///   level も .screenSaver のため、下の条件でも二重に除外される）
+/// - level が .screenSaver ではない（赤枠と、.screenSaver に引き上げて表示
+///   する変換確認ダイアログ＝NSAlert を守る）
+///
+/// SwiftUI 側の開閉状態管理とずれる可能性は実機で確認する（VERIFICATION.md）。
+@MainActor
+enum MenuBarPopover {
+    static func close(excluding excludedWindow: NSWindow?) {
+        for window in NSApp.windows where window.isVisible && window is NSPanel {
+            if let excludedWindow, window === excludedWindow { continue }
+            guard window.level != .screenSaver else { continue }
+            window.orderOut(nil)
+        }
+    }
+}
+
 private struct MenuContentView: View {
     @ObservedObject var recorder: Recorder
 

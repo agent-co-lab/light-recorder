@@ -24,6 +24,10 @@ final class RecordingBorderOverlay {
 
     var isVisible: Bool { panel != nil }
 
+    /// 自パネルの NSWindow。ポップオーバーの自動開閉（Issue #18）で、閉じる
+    /// 対象から赤枠を除外するために Recorder が参照する。
+    var panelWindow: NSWindow? { panel }
+
     /// 指定範囲に枠を表示する。表示中なら位置と大きさだけを更新する（追従用）。
     /// - Parameter cgFrame: CG グローバル座標（原点=プライマリ画面の左上、y下向き）の矩形。
     func display(frameInCGCoordinates cgFrame: CGRect) {
