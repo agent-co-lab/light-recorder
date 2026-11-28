@@ -23,6 +23,15 @@ cd light-recorder/app-mac
 
 ### 2. ビルドして .app に組み立てる
 
+> 手順2〜3は一括スクリプトで済ませられる（証明書があれば自動でそれを使い、なければ ad-hoc にフォールバックする）:
+>
+> ```sh
+> ./build-app.sh          # ビルド＋組み立て＋署名
+> ./build-app.sh --open   # ついでに起動まで
+> ```
+>
+> 以下は手作業でやる場合の内訳。
+
 ```sh
 swift build -c release
 

@@ -1,0 +1,33 @@
+#!/bin/bash
+# LightRec.app のビルド・組み立て・署名を一括で行う（README「起動手順」の手順2〜3の自動化）。
+# 使い方: ./build-app.sh [--open]   （--open を付けると署名後にアプリを起動する）
+set -euo pipefail
+cd "$(dirname "$0")"
+
+swift build -c release
+
+APP=LightRec.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp .build/release/LightRec "$APP/Contents/MacOS/LightRec"
+cp Info.plist "$APP/Contents/Info.plist"
+cp AppIcon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+# 署名: Apple Development 証明書があればそれを使う（署名のアイデンティティが
+# ビルドをまたいで一定になるため、画面収録などの TCC 許可が引き継がれる）。
+# なければ ad-hoc 署名にフォールバックする（ビルドごとにアイデンティティが
+# 変わり、許可がリセットされることがある点に注意）。
+IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Apple Development' | head -1 | sed -E 's/.*"(.*)"/\1/' || true)"
+if [ -n "${IDENTITY:-}" ]; then
+  echo "署名: $IDENTITY"
+  codesign --force --deep --sign "$IDENTITY" "$APP"
+else
+  echo "警告: Apple Development 証明書が見つからないため ad-hoc 署名します。"
+  echo "       ビルドのたびに画面収録などの許可がリセットされることがあります。"
+  codesign --force --deep --sign - "$APP"
+fi
+
+echo "完成: $APP"
+if [ "${1:-}" = "--open" ]; then
+  open "$APP"
+fi
