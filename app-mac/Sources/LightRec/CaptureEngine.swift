@@ -26,8 +26,12 @@ final class CaptureEngine: NSObject {
 
     /// 共有可能コンテンツ（ディスプレイ／ウィンドウ／実行中アプリ）を取得する。
     /// 画面収録の許可がない場合はここで throw する（呼び出し側で案内表示に使う）。
+    /// onScreenWindowsOnly は false にする: 他の Space にあるウィンドウも
+    /// 一覧と開始時解決の対象に含める（Mission Control に出る実ウィンドウは
+    /// どの Space にあっても選べるようにする、Issue #27）。疑似ウィンドウの
+    /// 除外は CaptureTargetCatalog.usableWindows のフィルタ側で行う。
     static func fetchShareableContent() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     }
 
     /// ストリームを開始する。
