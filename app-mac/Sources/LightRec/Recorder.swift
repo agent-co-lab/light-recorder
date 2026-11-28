@@ -437,6 +437,11 @@ final class Recorder: ObservableObject {
         // LSUIElement（メニューバー常駐）アプリでは、前面に出さないと
         // ダイアログが他のウィンドウの陰に埋もれる
         NSApp.activate(ignoringOtherApps: true)
+        // 停止ボタンを押したポップオーバー（MenuBarExtra）が開いたままだと
+        // そのウィンドウがダイアログの上に被る（Issue #11）。アラートの
+        // ウィンドウレベルをポップオーバーより上へ引き上げてから表示する
+        alert.window.level = .screenSaver
+        alert.window.orderFrontRegardless()
         if alert.runModal() == .alertFirstButtonReturn {
             remuxLastRecordingToStandardMP4()
         }

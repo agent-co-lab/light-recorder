@@ -59,6 +59,13 @@ final class CaptureEngine: NSObject {
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = Settings.captureQueueDepth
         config.showsCursor = true
+        // 単一ウィンドウ対象では、Mission Control 等でウィンドウに掛かる
+        // WindowServer 側のグローバルクリップ（縮小・切り取り）を無視し、
+        // ウィンドウ本来の大きさでキャプチャする（Issue #9 の追加対策。
+        // captureResolution = .best だけでは実機で改善しなかった）
+        if case .window = target {
+            config.ignoreGlobalClipSingleWindow = true
+        }
         // 対象本来の解像度でキャプチャする（Issue #9）。既定の .automatic では、
         // Mission Control / Stage Manager で対象ウィンドウが縮小表示されている間、
         // キャプチャも縮小表示に追従して低解像度になってしまう。.best は表示状態に
