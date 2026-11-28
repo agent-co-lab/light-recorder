@@ -290,17 +290,48 @@ enum CaptureTargetCatalog {
     /// どちらも usableWindows 経由なので、この1か所で両方に効く。
     static let systemWindowOwnerBundleIdentifier = "com.apple.WindowServer"
 
-    /// ウィンドウ一覧に出すもの: タイトルあり・極小でない・自アプリ以外・
-    /// WindowServer 所有のシステムウィンドウ以外。
-    static func usableWindows(from content: SCShareableContent) -> [SCWindow] {
-        content.windows.filter { window in
-            guard let title = window.title, !title.isEmpty else { return false }
-            guard window.frame.width >= Settings.minimumWindowSidePoints,
-                  window.frame.height >= Settings.minimumWindowSidePoints else { return false }
-            guard window.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else { return false }
-            guard window.owningApplication?.bundleIdentifier != systemWindowOwnerBundleIdentifier else { return false }
-            return true
+    /// 一覧から除外する理由（計装ログ用）。nil なら一覧に出す。
+    /// フィルタの条件はここ1か所に集約し、usableWindows と excludedWindows
+    /// で共有する（ログと実際の除外がずれないようにするため）。
+    static func exclusionReason(for window: SCWindow) -> String? {
+        // WindowServer 所有のシステムウィンドウ（「Display1Backstop」等、Issue #25）
+        if window.owningApplication?.bundleIdentifier == systemWindowOwnerBundleIdentifier {
+            return "windowServer"
         }
+        // 通常レイヤー（windowLayer == 0）以外は、Mission Control に出ない
+        // 疑似ウィンドウ（「Wallpaper」「OffScreen Wallpaper Window」等、Issue #27）
+        if window.windowLayer != 0 {
+            return "layer"
+        }
+        if (window.title ?? "").isEmpty {
+            return "noTitle"
+        }
+        if window.frame.width < Settings.minimumWindowSidePoints
+            || window.frame.height < Settings.minimumWindowSidePoints {
+            return "tooSmall"
+        }
+        if window.owningApplication?.bundleIdentifier == Bundle.main.bundleIdentifier {
+            return "ownApp"
+        }
+        return nil
+    }
+
+    /// 一覧から除外されるウィンドウとその理由（計装用、Issue #27）。
+    static func excludedWindows(from content: SCShareableContent) -> [(window: SCWindow, reason: String)] {
+        content.windows.compactMap { window in
+            exclusionReason(for: window).map { (window: window, reason: $0) }
+        }
+    }
+
+    /// ウィンドウ一覧に出すもの: Mission Control に出る実ウィンドウだけ。
+    /// 通常レイヤー（windowLayer == 0）で、タイトルあり・極小でない・
+    /// 自アプリ以外・WindowServer 所有のシステムウィンドウ以外（Issue #25・#27）。
+    /// 他の Space にあるウィンドウは落とさない（取得側で onScreenWindowsOnly
+    /// を指定しないこととセット。CaptureEngine.fetchShareableContent を参照）。
+    /// 並びは SCShareableContent.windows の返却順（前面→背面の重なり順）を
+    /// そのまま保持し、ここでも呼び出し側でもソートしない（Issue #27）。
+    static func usableWindows(from content: SCShareableContent) -> [SCWindow] {
+        content.windows.filter { exclusionReason(for: $0) == nil }
     }
 
     /// アプリ一覧に出すもの: 通常アプリ（NSWorkspace の activationPolicy が

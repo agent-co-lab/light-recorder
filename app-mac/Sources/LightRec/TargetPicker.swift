@@ -159,7 +159,7 @@ final class TargetPickerModel: ObservableObject {
                 let content = try await CaptureEngine.fetchShareableContent()
                 guard generation == reloadGeneration else { return }
                 Self.logDisplays(content)
-                Self.logSystemWindows(content)
+                Self.logExcludedWindows(content)
                 recorder?.updateTargetOptions(from: content)
                 buildCards(from: content)
                 // 再検証で選択が付け替わっていたら追随する。一覧に無い選択は
@@ -212,18 +212,22 @@ final class TargetPickerModel: ObservableObject {
         }
     }
 
-    /// WindowServer 所有ウィンドウの除外件数の計装（Issue #25）。
-    /// 「Display1Backstop」等のシステムウィンドウが一覧から除かれた
-    /// ことを実機ログで確認できるようにする。除外自体は
+    /// 一覧から除外したウィンドウの計装（Issue #25・#27）。
+    /// 「Display1Backstop」（WindowServer 所有）や「Wallpaper」系
+    /// （通常レイヤー以外）等の疑似ウィンドウが実際に落ちたことを
+    /// 実機ログで確認できるようにする。除外自体は
     /// CaptureTargetCatalog.usableWindows で行う（ピッカーと Recorder
-    /// の両方に効く）。
-    private static func logSystemWindows(_ content: SCShareableContent) {
-        let excluded = content.windows.filter {
-            $0.owningApplication?.bundleIdentifier == CaptureTargetCatalog.systemWindowOwnerBundleIdentifier
-        }
+    /// の両方に効く）。理由の判定もそちらと共有している。
+    private static func logExcludedWindows(_ content: SCShareableContent) {
+        let excluded = CaptureTargetCatalog.excludedWindows(from: content)
         guard !excluded.isEmpty else { return }
-        let titles = excluded.map { $0.title ?? "無題" }.joined(separator: ", ")
-        print("[LightRec] system windows excluded count=\(excluded.count) titles=\(titles)")
+        print("[LightRec] windows excluded count=\(excluded.count)")
+        for entry in excluded {
+            let window = entry.window
+            let appName = window.owningApplication?.applicationName ?? "不明なアプリ"
+            let bundleID = window.owningApplication?.bundleIdentifier ?? "unknown"
+            print("[LightRec] window excluded title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) reason=\(entry.reason)")
+        }
     }
 
     private func buildCards(from content: SCShareableContent) {
