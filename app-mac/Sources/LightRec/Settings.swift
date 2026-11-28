@@ -96,17 +96,33 @@ enum Settings {
     /// 表示サイズの約4倍で、Retina 表示でも輪郭が潰れない程度。
     static let chipThumbnailMaxWidth = 224
 
-    // MARK: 対象ピッカーのウィンドウサイズ（FR-18 / Issue #22）
+    // MARK: 対象ピッカーのウィンドウサイズ（FR-18 / Issue #22 → #25）
 
-    /// ピッカーの既定サイズ [pt]。初版（約700×520）では実機で小さく
-    /// 見づらかったため拡大した（Issue #22）。グリッド列数（2/3/3）は
-    /// 変えず、カードとサムネイルがそのまま大きくなる形にする。
-    static let pickerDefaultWidth: CGFloat = 880
-    static let pickerDefaultHeight: CGFloat = 620
+    /// ピッカーの既定サイズの決め方（Issue #25）: 開くディスプレイの
+    /// フレームの縦・横それぞれこの割合を既定サイズとする。固定値
+    /// （初版 約700×520 → Issue #22 で約880×620）ではディスプレイの
+    /// 大きさに追随できないため相対指定に変更した。実際の算出は
+    /// TargetPickerWindowController がピッカーを開くたびに行う。
+    static let pickerScreenSizeFraction: CGFloat = 0.8
+
+    /// スクリーンが特定できない場合の既定サイズ [pt] のフォールバック
+    /// （Issue #22 の固定値と同等。通常経路では使われない）。
+    static let pickerFallbackWidth: CGFloat = 880
+    static let pickerFallbackHeight: CGFloat = 620
 
     /// ピッカーの最小サイズ [pt]（リサイズの下限。初版の既定サイズ相当）。
     static let pickerMinWidth: CGFloat = 700
     static let pickerMinHeight: CGFloat = 500
+
+    // MARK: 対象ピッカーのグリッド（FR-18 / Issue #25）
+
+    /// 適応グリッドのカード最小幅 [pt]（画面全体タブ）。固定列数をやめ、
+    /// ウィンドウ幅からこの最小幅で入るだけ列を並べる（LazyVGrid の
+    /// adaptive 配置）。画面全体カードはサムネイルが主役のため大きめ。
+    static let pickerDisplayCardMinWidth: CGFloat = 360
+
+    /// 適応グリッドのカード最小幅 [pt]（ウィンドウ／アプリタブ）。
+    static let pickerCardMinWidth: CGFloat = 230
 
     // MARK: 後変換（通常MP4へのリマックス）
 
