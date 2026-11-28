@@ -29,12 +29,20 @@ final class MovieWriter {
     private var sessionStarted = false
     private var finished = false
 
-    init(outputURL: URL) throws {
+    init(outputURL: URL, videoWidth: Int, videoHeight: Int) throws {
         writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         // フラグメントMP4化（startWriting の前に設定する）
         writer.movieFragmentInterval = CMTime(seconds: Settings.fragmentSeconds, preferredTimescale: 1000)
 
-        videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
+        // パススルー入力は、新しい SDK では形式ヒントがないと canAdd が false になる。
+        // 実際のサンプルの形式は VideoToolbox の出力（H.264）に従う。
+        var formatHint: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreate(
+            allocator: nil, codecType: kCMVideoCodecType_H264,
+            width: Int32(videoWidth), height: Int32(videoHeight),
+            extensions: nil, formatDescriptionOut: &formatHint
+        )
+        videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: formatHint)
         videoInput.expectsMediaDataInRealTime = true
 
         let audioSettings: [String: Any] = [

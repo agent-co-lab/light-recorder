@@ -128,7 +128,12 @@ private struct MenuContentView: View {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("エラー文をコピー") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message, forType: .string)
+                }
+                .font(.caption)
             }
 
             Divider()

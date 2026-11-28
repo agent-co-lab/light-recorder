@@ -1,3 +1,6 @@
 /target
 /out
 *.mp4
+.DS_Store
+app-mac/.build/
+app-mac/LightRec.app/

@@ -237,7 +237,7 @@ final class Recorder: ObservableObject {
                 let target = try CaptureTargetResolver.resolve(selection, in: content)
 
                 let outputURL = try Self.makeOutputURL()
-                let writer = try MovieWriter(outputURL: outputURL)
+                let writer = try MovieWriter(outputURL: outputURL, videoWidth: target.pixelWidth, videoHeight: target.pixelHeight)
                 let encoder = try VideoEncoder(width: target.pixelWidth, height: target.pixelHeight)
 
                 // 配線: SCK →（映像）VT → Writer /（音声）Writer

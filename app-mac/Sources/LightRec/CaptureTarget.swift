@@ -98,7 +98,7 @@ enum CaptureTargetResolver {
             return .window(window)
 
         case .application(let bundleIdentifier, let processID):
-            guard let app = content.runningApplications.first(where: {
+            guard let app = content.applications.first(where: {
                 $0.bundleIdentifier == bundleIdentifier && $0.processID == processID
             }) else {
                 throw CaptureError.targetUnavailable
@@ -148,7 +148,7 @@ enum CaptureTargetCatalog {
                 .filter { $0.activationPolicy == .regular }
                 .map { $0.processIdentifier }
         )
-        return content.runningApplications.filter { app in
+        return content.applications.filter { app in
             regularPIDs.contains(app.processID)
                 && app.bundleIdentifier != Bundle.main.bundleIdentifier
                 && !app.applicationName.isEmpty

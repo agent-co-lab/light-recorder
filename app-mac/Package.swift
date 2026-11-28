@@ -10,7 +10,7 @@ let package = Package(
     name: "LightRec",
     platforms: [
         // ADR-0006: サポート下限は macOS 15（マイクも ScreenCaptureKit の同一ストリームで取るため）
-        .macOS(.v15)
+        .macOS("15.0")
     ],
     targets: [
         .executableTarget(
