@@ -315,11 +315,16 @@ enum CaptureTargetCatalog {
 // MARK: - 一覧表示ラベル
 
 extension SCDisplay {
-    var listLabel: String {
-        let name = NSScreen.screens
+    /// ディスプレイ名（NSScreen.localizedName を displayID で対応付ける）。
+    /// ピッカーのカード名とチップ行のタイトルに使う（FR-18）。
+    var displayName: String {
+        NSScreen.screens
             .first { CaptureTarget.displayID(of: $0) == displayID }?
             .localizedName ?? "ディスプレイ"
-        return "\(name)（\(width)×\(height)）"
+    }
+
+    var listLabel: String {
+        "\(displayName)（\(width)×\(height)）"
     }
 }
 

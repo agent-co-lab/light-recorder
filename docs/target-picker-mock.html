@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>LightRec 録画対象ピッカー UIモック</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Hiragino Kaku Gothic ProN", sans-serif;
+    background: #232326; color: #eee; padding: 28px 20px 60px;
+  }
+  h1 { font-size: 17px; font-weight: 600; text-align: center; }
+  .sub { text-align: center; color: #9a9aa2; font-size: 12px; margin: 6px 0 24px; }
+  .stage { display: flex; gap: 36px; justify-content: center; align-items: flex-start; flex-wrap: wrap; }
+  .caption { text-align: center; color: #9a9aa2; font-size: 12px; margin-top: 10px; }
+
+  /* ===== ポップオーバー（現行UIの対象行だけ差し替え） ===== */
+  .popover {
+    width: 324px; background: rgba(40,40,44,.97); border: 1px solid #4a4a50;
+    border-radius: 12px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  .popover .row-label { font-size: 11px; color: #9a9aa2; margin: 10px 0 5px; }
+  .popover .row-label:first-child { margin-top: 0; }
+  .target-chip {
+    display: flex; align-items: center; gap: 10px; background: #34343a;
+    border: 1px solid #4c4c54; border-radius: 8px; padding: 7px 9px; cursor: pointer;
+  }
+  .target-chip:hover { background: #3c3c44; }
+  .target-chip .thumb { width: 56px; height: 36px; border-radius: 4px; overflow: hidden; flex: none; border: 1px solid #55555e; }
+  .target-chip .meta { flex: 1; min-width: 0; }
+  .target-chip .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .target-chip .size { font-size: 10px; color: #9a9aa2; }
+  .target-chip .change { font-size: 11px; color: #6cb2ff; flex: none; }
+  .mic-row {
+    display: flex; justify-content: space-between; align-items: center;
+    background: #34343a; border: 1px solid #4c4c54; border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  }
+  .mic-row .chev { color: #9a9aa2; font-size: 10px; }
+  .rec-btn {
+    margin-top: 14px; width: 100%; padding: 9px 0; border: none; border-radius: 8px;
+    background: #e5484d; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+  }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+  .popover .foot { margin-top: 10px; font-size: 10px; color: #77777f; text-align: center; }
+
+  /* ===== ピッカー本体 ===== */
+  .picker {
+    width: 700px; max-width: 94vw; background: #2c2c30; border: 1px solid #4a4a50;
+    border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.5); overflow: hidden;
+  }
+  .titlebar {
+    display: flex; align-items: center; gap: 8px; padding: 11px 14px;
+    background: #333338; border-bottom: 1px solid #45454c;
+  }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tl.r { background: #ff5f57; } .tl.y { background: #febc2e; } .tl.g { background: #28c840; }
+  .titlebar .title { flex: 1; text-align: center; font-size: 13px; font-weight: 600; margin-right: 52px; }
+  .tabs { display: flex; gap: 4px; padding: 12px 16px 4px; }
+  .tab {
+    flex: 1; padding: 7px 0; text-align: center; font-size: 12.5px; border-radius: 7px;
+    background: #3a3a40; color: #c9c9d0; cursor: pointer; border: 1px solid transparent;
+  }
+  .tab.active { background: #0a64d8; color: #fff; }
+  .panel { padding: 14px 16px 6px; display: none; }
+  .panel.active { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .grid.displays { grid-template-columns: repeat(2, 1fr); }
+  .card {
+    background: #34343a; border: 2px solid #48484f; border-radius: 10px; padding: 8px;
+    cursor: pointer; position: relative;
+  }
+  .card:hover { border-color: #6a6a74; }
+  .card.selected { border-color: #0a84ff; }
+  .card.selected::after {
+    content: "✓"; position: absolute; top: -9px; right: -9px; width: 20px; height: 20px;
+    background: #0a84ff; color: #fff; border-radius: 50%; font-size: 12px;
+    display: flex; align-items: center; justify-content: center; font-weight: 700;
+  }
+  .scene { width: 100%; aspect-ratio: 16/10; border-radius: 5px; overflow: hidden; position: relative; }
+  .card .meta { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  .appicon {
+    width: 18px; height: 18px; border-radius: 4px; flex: none; color: #fff;
+    font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  }
+  .card .t { flex: 1; min-width: 0; }
+  .card .win-title { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .app-name { font-size: 10px; color: #9a9aa2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 9.5px; color: #bdbdc6; background: #45454d; border-radius: 4px; padding: 2px 5px; flex: none; }
+  .picker .footer {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px 14px;
+  }
+  .picker .footer .note { flex: 1; font-size: 10.5px; color: #8a8a93; }
+  .btn { padding: 7px 16px; border-radius: 7px; border: 1px solid #55555e; background: #3d3d44; color: #eee; font-size: 12.5px; cursor: pointer; }
+  .btn.primary { background: #0a64d8; border-color: #0a64d8; color: #fff; font-weight: 600; }
+
+  /* アプリタブ */
+  .appgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .appcard {
+    background: #34343a; border: 2px solid #48484f; border-radius: 10px; padding: 14px 10px 12px;
+    cursor: pointer; text-align: center; position: relative;
+  }
+  .appcard:hover { border-color: #6a6a74; }
+  .appcard.selected { border-color: #0a84ff; }
+  .appcard.selected::after {
+    content: "✓"; position: absolute; top: -9px; right: -9px; width: 20px; height: 20px;
+    background: #0a84ff; color: #fff; border-radius: 50%; font-size: 12px;
+    display: flex; align-items: center; justify-content: center; font-weight: 700;
+  }
+  .appcard .bigicon {
+    width: 44px; height: 44px; border-radius: 10px; margin: 0 auto 8px; color: #fff;
+    font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  }
+  .appcard .an { font-size: 12px; }
+  .appcard .wc { font-size: 10px; color: #9a9aa2; margin-top: 2px; }
+
+  /* ===== サムネイルの中身（CSSで描く偽画面） ===== */
+  .scene-desktop { background: linear-gradient(135deg, #3a5a8c, #7a4a7e 60%, #c96f4a); }
+  .scene-desktop .w1, .scene-desktop .w2 { position: absolute; border-radius: 3px; background: rgba(30,30,34,.92); box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  .scene-desktop .w1 { left: 12%; top: 16%; width: 52%; height: 58%; }
+  .scene-desktop .w2 { right: 10%; top: 34%; width: 40%; height: 48%; background: rgba(245,245,247,.95); }
+  .scene-terminal { background: #14161a; padding: 7px 8px; font-family: ui-monospace, monospace; font-size: 6.5px; line-height: 1.75; color: #c8d0c8; }
+  .scene-terminal .g { color: #7ee787; } .scene-terminal .b { color: #79c0ff; } .scene-terminal .dim { color: #6a737d; }
+  .scene-meet { background: #202124; padding: 7px; }
+  .scene-meet .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; height: calc(100% - 14px); }
+  .scene-meet .tile { border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 600; }
+  .scene-meet .bar { height: 9px; margin-top: 5px; display: flex; gap: 4px; justify-content: center; }
+  .scene-meet .bar i { width: 9px; height: 9px; border-radius: 50%; background: #3c4043; display: block; }
+  .scene-meet .bar i.red { background: #d93025; }
+  .scene-slides { background: #f4f4f6; padding: 9px; }
+  .scene-slides .st { height: 10px; width: 62%; background: #333; border-radius: 2px; }
+  .scene-slides .sl { height: 5px; background: #b9b9c0; border-radius: 2px; margin-top: 6px; }
+  .scene-slides .chart { display: flex; gap: 4px; align-items: flex-end; height: 34px; margin-top: 9px; }
+  .scene-slides .chart i { flex: 1; background: #0a64d8; border-radius: 2px 2px 0 0; display: block; }
+  .scene-code { background: #1e1e24; display: flex; }
+  .scene-code .side { width: 26%; background: #25252c; padding: 6px 5px; }
+  .scene-code .side i, .scene-code .main i { display: block; height: 4px; border-radius: 2px; margin-bottom: 5px; }
+  .scene-code .main { flex: 1; padding: 6px 7px; }
+  .scene-finder { background: #ececf0; display: flex; }
+  .scene-finder .side { width: 30%; background: #dcdce2; padding: 6px 5px; }
+  .scene-finder .side i, .scene-finder .main i { display: block; height: 5px; border-radius: 2px; margin-bottom: 6px; background: #b9b9c4; }
+  .scene-finder .main { flex: 1; padding: 7px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; align-content: start; }
+  .scene-finder .main b { display: block; aspect-ratio: 1; background: #fff; border: 1px solid #c9c9d2; border-radius: 3px; }
+
+  .statics { max-width: 732px; margin: 34px auto 0; }
+  .statics h2 { font-size: 13px; margin-bottom: 10px; text-align: center; color: #cfcfd6; }
+  .static-frame { background: #2c2c30; border: 1px solid #4a4a50; border-radius: 12px; overflow: hidden; margin-bottom: 18px; }
+  .static-head { padding: 9px 14px; background: #333338; border-bottom: 1px solid #45454c; font-size: 12.5px; font-weight: 600; }
+  .static-head span { color: #9a9aa2; font-weight: 400; font-size: 11.5px; margin-left: 8px; }
+  .panel-static { padding: 14px 16px; display: block; }
+  .static-desc { padding: 0 16px 13px; font-size: 12px; color: #bdbdc6; line-height: 1.7; }
+
+  .notes { max-width: 860px; margin: 34px auto 0; background: #2c2c30; border: 1px solid #45454c; border-radius: 10px; padding: 16px 20px; }
+  .notes h2 { font-size: 13px; margin-bottom: 8px; }
+  .notes li { font-size: 12.5px; color: #cfcfd6; margin: 5px 0 5px 18px; line-height: 1.6; }
+  .notes b { color: #fff; }
+</style>
+</head>
+<body>
+<h1>LightRec — 録画対象ピッカー（サムネイル選択）UIモック</h1>
+<p class="sub">タブ切替・カード選択・「選択する」で左のポップオーバーに反映されるところまで動きます。サムネイルの中身はCSSで描いたダミーです。</p>
+
+<div class="stage">
+  <!-- 左: ポップオーバー -->
+  <div>
+    <div class="popover">
+      <div class="row-label">録画対象</div>
+      <div class="target-chip" title="クリックでピッカーを開く想定">
+        <div class="thumb"><div class="scene scene-terminal" style="width:100%;height:100%;"><span class="g">$</span> git pull<br><span class="dim">Updating…</span></div></div>
+        <div class="meta">
+          <div class="name" id="chipName">light-recorder</div>
+          <div class="size" id="chipSize">ターミナル ・ ウィンドウ</div>
+        </div>
+      </div>
+      <div class="row-label">マイク</div>
+      <div class="mic-row"><span>システム既定</span><span class="chev">⌄</span></div>
+      <button class="rec-btn"><span class="rec-dot"></span>録画開始</button>
+      <div class="foot">対象を選ぶとピッカーが開き、選ぶとここに戻ります</div>
+    </div>
+    <div class="caption">① ポップオーバー（対象行をサムネイル付きに変更）</div>
+  </div>
+
+  <!-- 右: ピッカー -->
+  <div>
+    <div class="picker">
+      <div class="titlebar">
+        <span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+        <div class="title">録画対象を選ぶ</div>
+      </div>
+      <div class="tabs">
+        <div class="tab" data-tab="displays">画面全体</div>
+        <div class="tab active" data-tab="windows">ウィンドウ</div>
+        <div class="tab" data-tab="apps">アプリ</div>
+      </div>
+
+      <!-- 画面全体 -->
+      <div class="panel" id="panel-displays">
+        <div class="grid displays">
+          <div class="card" data-name="内蔵ディスプレイ" data-sub="画面全体 ・ 3024 × 1964">
+            <div class="scene scene-desktop"><div class="w1"></div><div class="w2"></div></div>
+            <div class="meta"><div class="t"><div class="win-title">内蔵ディスプレイ</div><div class="app-name">メインディスプレイ</div></div><span class="badge">3024 × 1964</span></div>
+          </div>
+          <div class="card" data-name="外部ディスプレイ" data-sub="画面全体 ・ 3840 × 2160">
+            <div class="scene scene-desktop" style="filter:hue-rotate(50deg)"><div class="w1"></div><div class="w2"></div></div>
+            <div class="meta"><div class="t"><div class="win-title">外部ディスプレイ</div><div class="app-name">DELL U2723QE</div></div><span class="badge">3840 × 2160</span></div>
+          </div>
+          <div class="card" data-name="仮想ディスプレイ" data-sub="画面全体 ・ 2560 × 1440">
+            <div class="scene scene-desktop" style="filter:hue-rotate(140deg)"><div class="w1"></div><div class="w2"></div></div>
+            <div class="meta"><div class="t"><div class="win-title">仮想ディスプレイ</div><div class="app-name">BetterDisplay ・ 仮想</div></div><span class="badge">2560 × 1440</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ウィンドウ -->
+      <div class="panel active" id="panel-windows">
+        <div class="grid">
+          <div class="card selected" data-name="light-recorder" data-sub="ターミナル ・ ウィンドウ">
+            <div class="scene scene-terminal"><span class="g">$</span> git pull<br><span class="dim">Updating efedbff..c5386a7</span><br><span class="g">$</span> <span class="b">sh</span> ./build-app.sh<br>Building for production...<br><span class="g">Build complete!</span> (3.28秒)<br><span class="g">$</span> open "$APP"</div>
+            <div class="meta"><span class="appicon" style="background:#3a3a40">›_</span><div class="t"><div class="win-title">light-recorder</div><div class="app-name">ターミナル</div></div></div>
+          </div>
+          <div class="card" data-name="Meet — 週次定例" data-sub="Google Chrome ・ ウィンドウ">
+            <div class="scene scene-meet"><div class="tiles"><div class="tile" style="background:#5f6368">田</div><div class="tile" style="background:#7b5e57">佐</div><div class="tile" style="background:#4a6572">鈴</div><div class="tile" style="background:#616161">高</div></div><div class="bar"><i></i><i></i><i class="red"></i><i></i></div></div>
+            <div class="meta"><span class="appicon" style="background:#1a73e8">C</span><div class="t"><div class="win-title">Meet — 週次定例</div><div class="app-name">Google Chrome</div></div></div>
+          </div>
+          <div class="card" data-name="提案資料.key" data-sub="Keynote ・ ウィンドウ">
+            <div class="scene scene-slides"><div class="st"></div><div class="sl" style="width:84%"></div><div class="sl" style="width:66%"></div><div class="chart"><i style="height:40%"></i><i style="height:65%"></i><i style="height:52%"></i><i style="height:88%"></i></div></div>
+            <div class="meta"><span class="appicon" style="background:#f60">K</span><div class="t"><div class="win-title">提案資料.key</div><div class="app-name">Keynote</div></div></div>
+          </div>
+          <div class="card" data-name="CaptureTarget.swift" data-sub="Visual Studio Code ・ ウィンドウ">
+            <div class="scene scene-code"><div class="side"><i style="background:#4a4a55;width:80%"></i><i style="background:#4a4a55;width:60%"></i><i style="background:#4a4a55;width:72%"></i><i style="background:#4a4a55;width:50%"></i></div><div class="main"><i style="background:#c586c0;width:46%"></i><i style="background:#9cdcfe;width:70%"></i><i style="background:#d7ba7d;width:58%"></i><i style="background:#9cdcfe;width:64%"></i><i style="background:#6a9955;width:40%"></i><i style="background:#9cdcfe;width:52%"></i></div></div>
+            <div class="meta"><span class="appicon" style="background:#007acc">VS</span><div class="t"><div class="win-title">CaptureTarget.swift</div><div class="app-name">Visual Studio Code</div></div></div>
+          </div>
+          <div class="card" data-name="Movies" data-sub="Finder ・ ウィンドウ">
+            <div class="scene scene-finder"><div class="side"><i></i><i></i><i></i><i></i></div><div class="main"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+            <div class="meta"><span class="appicon" style="background:#54a3e8">F</span><div class="t"><div class="win-title">Movies</div><div class="app-name">Finder</div></div></div>
+          </div>
+          <div class="card" data-name="チャット | Teams" data-sub="Microsoft Teams ・ ウィンドウ">
+            <div class="scene scene-meet" style="background:#f5f5f5"><div class="tiles" style="grid-template-columns:1fr"><div class="tile" style="background:#6264a7">T</div></div><div class="bar"><i style="background:#c8c8d0"></i><i style="background:#c8c8d0"></i><i style="background:#6264a7"></i></div></div>
+            <div class="meta"><span class="appicon" style="background:#6264a7">T</span><div class="t"><div class="win-title">チャット | Teams</div><div class="app-name">Microsoft Teams</div></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- アプリ -->
+      <div class="panel" id="panel-apps">
+        <div class="appgrid">
+          <div class="appcard" data-name="Google Chrome（アプリ）" data-sub="アプリ ・ ウィンドウ 2枚"><div class="bigicon" style="background:#1a73e8">C</div><div class="an">Google Chrome</div><div class="wc">ウィンドウ 2枚</div></div>
+          <div class="appcard" data-name="ターミナル（アプリ）" data-sub="アプリ ・ ウィンドウ 1枚"><div class="bigicon" style="background:#3a3a40">›_</div><div class="an">ターミナル</div><div class="wc">ウィンドウ 1枚</div></div>
+          <div class="appcard" data-name="Microsoft Teams（アプリ）" data-sub="アプリ ・ ウィンドウ 2枚"><div class="bigicon" style="background:#6264a7">T</div><div class="an">Microsoft Teams</div><div class="wc">ウィンドウ 2枚</div></div>
+          <div class="appcard" data-name="Visual Studio Code（アプリ）" data-sub="アプリ ・ ウィンドウ 3枚"><div class="bigicon" style="background:#007acc">VS</div><div class="an">Visual Studio Code</div><div class="wc">ウィンドウ 3枚</div></div>
+          <div class="appcard" data-name="Keynote（アプリ）" data-sub="アプリ ・ ウィンドウ 1枚"><div class="bigicon" style="background:#f60">K</div><div class="an">Keynote</div><div class="wc">ウィンドウ 1枚</div></div>
+          <div class="appcard" data-name="Finder（アプリ）" data-sub="アプリ ・ ウィンドウ 2枚"><div class="bigicon" style="background:#54a3e8">F</div><div class="an">Finder</div><div class="wc">ウィンドウ 2枚</div></div>
+        </div>
+      </div>
+
+      <div class="footer" style="justify-content:flex-end">
+        <button class="btn">キャンセル</button>
+        <button class="btn primary" id="confirmBtn">選択する</button>
+      </div>
+    </div>
+    <div class="caption">② ピッカー（別パネルで大きく開く）</div>
+  </div>
+</div>
+
+<div class="statics">
+  <h2>各タブのUI（クリックしなくても見えるよう静止画でも置いておく）</h2>
+
+  <div class="static-frame">
+    <div class="static-head">画面全体タブ<span>ディスプレイを選ぶ</span></div>
+    <div class="panel-static">
+      <div class="grid displays">
+        <div class="card selected">
+          <div class="scene scene-desktop"><div class="w1"></div><div class="w2"></div></div>
+          <div class="meta"><div class="t"><div class="win-title">内蔵ディスプレイ</div><div class="app-name">メインディスプレイ</div></div><span class="badge">3024 × 1964</span></div>
+        </div>
+        <div class="card">
+          <div class="scene scene-desktop" style="filter:hue-rotate(50deg)"><div class="w1"></div><div class="w2"></div></div>
+          <div class="meta"><div class="t"><div class="win-title">外部ディスプレイ</div><div class="app-name">DELL U2723QE</div></div><span class="badge">3840 × 2160</span></div>
+        </div>
+        <div class="card">
+          <div class="scene scene-desktop" style="filter:hue-rotate(140deg)"><div class="w1"></div><div class="w2"></div></div>
+          <div class="meta"><div class="t"><div class="win-title">仮想ディスプレイ</div><div class="app-name">BetterDisplay ・ 仮想</div></div><span class="badge">2560 × 1440</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="static-frame">
+    <div class="static-head">アプリタブ<span>アプリ単位で選ぶ（そのアプリの全ウィンドウが対象）</span></div>
+    <div class="panel-static">
+      <div class="appgrid">
+        <div class="appcard"><div class="bigicon" style="background:#1a73e8">C</div><div class="an">Google Chrome</div><div class="wc">ウィンドウ 2枚</div></div>
+        <div class="appcard selected"><div class="bigicon" style="background:#3a3a40">›_</div><div class="an">ターミナル</div><div class="wc">ウィンドウ 1枚</div></div>
+        <div class="appcard"><div class="bigicon" style="background:#6264a7">T</div><div class="an">Microsoft Teams</div><div class="wc">ウィンドウ 2枚</div></div>
+        <div class="appcard"><div class="bigicon" style="background:#007acc">VS</div><div class="an">Visual Studio Code</div><div class="wc">ウィンドウ 3枚</div></div>
+        <div class="appcard"><div class="bigicon" style="background:#f60">K</div><div class="an">Keynote</div><div class="wc">ウィンドウ 1枚</div></div>
+        <div class="appcard"><div class="bigicon" style="background:#54a3e8">F</div><div class="an">Finder</div><div class="wc">ウィンドウ 2枚</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>合意したいポイント</h2>
+  <ul>
+    <li><b>出し方</b>：ポップオーバーは小さいので、ピッカーは<b>別パネル（このモックの形）</b>で大きく開く想定。ポップオーバー側はサムネイル付きの対象行だけにし、行全体がクリック可能（「変更」ボタンは置かない）。クリックでピッカーを開く。</li>
+    <li><b>タブ構成</b>：画面全体／ウィンドウ／アプリの3タブ（Meet の共有ピッカーと同じ並び）。既定で開くタブは「ウィンドウ」。</li>
+    <li><b>カードの情報</b>：サムネイル＋アプリアイコン＋ウィンドウタイトル＋アプリ名。ウィンドウの寸法は表示しない（選ぶのに不要な情報のため）。</li>
+    <li><b>確定操作</b>：カードを選んで「選択する」、またはカードのダブルクリックで即確定、の両対応を想定。</li>
+    <li><b>アプリタブ</b>：アプリは「画面」がないのでサムネイルではなく大きいアイコン＋ウィンドウ枚数で一覧する形にした（ここは要相談）。</li>
+  </ul>
+</div>
+
+<script>
+  document.querySelectorAll('.tab').forEach(t => {
+    t.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + t.dataset.tab));
+    });
+  });
+  document.querySelectorAll('.panel').forEach(panel => {
+    panel.addEventListener('click', e => {
+      const card = e.target.closest('.card, .appcard');
+      if (!card) return;
+      panel.querySelectorAll('.card, .appcard').forEach(c => c.classList.toggle('selected', c === card));
+    });
+    panel.addEventListener('dblclick', e => {
+      if (e.target.closest('.card, .appcard')) confirmSelection();
+    });
+  });
+  function confirmSelection() {
+    const sel = document.querySelector('.panel.active .selected');
+    if (!sel) return;
+    document.getElementById('chipName').textContent = sel.dataset.name;
+    document.getElementById('chipSize').textContent = sel.dataset.sub;
+  }
+  document.getElementById('confirmBtn').addEventListener('click', confirmSelection);
+</script>
+</body>
+</html>

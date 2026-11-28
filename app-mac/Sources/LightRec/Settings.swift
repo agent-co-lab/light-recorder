@@ -85,6 +85,17 @@ enum Settings {
     /// Retina 前提の暫定値であり、実機で照合に失敗するケースがあれば見直す。
     static let defaultBackingScaleFactor: CGFloat = 2.0
 
+    // MARK: 対象ピッカーのサムネイル（FR-18）
+
+    /// ピッカーのカード用サムネイルの撮影幅 [px]（高さは対象のアスペクト比で決まる）。
+    /// カード表示幅（約200pt）の2倍強を見た値で、Retina でも粗くならず、
+    /// 一覧分をまとめて撮っても撮影・保持コストが過大にならない程度に抑える。
+    static let thumbnailMaxWidth = 480
+
+    /// ポップオーバーのチップ行サムネイルの撮影幅 [px]（表示は 56×36pt）。
+    /// 表示サイズの約4倍で、Retina 表示でも輪郭が潰れない程度。
+    static let chipThumbnailMaxWidth = 224
+
     // MARK: 後変換（通常MP4へのリマックス）
 
     /// 変換後ファイル名の接尾辞: 元ファイル名 + この接尾辞 + ".mp4"。

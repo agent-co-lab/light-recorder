@@ -60,19 +60,16 @@ private struct MenuContentView: View {
                 .foregroundStyle(.secondary)
 
             if !recorder.isRecording {
-                // 録画対象の選択（画面全体／特定ウィンドウ／特定アプリ）。
-                // マイクの Picker と形を揃え、ラベルはコントロールの外に置き、
-                // Menu ボタン側には現在の選択名だけを出す（Issue #13）。
-                // Menu は開くたびに中身が再構築されるため、中身の onAppear で
-                // 一覧を取り直し「選択肢を開くたびに最新化」する（Issue #8）。
-                // 手動の「対象リストを更新」ボタンは #8 の実機確認を受けて廃止。
-                HStack {
+                // 録画対象の選択（FR-18 / Issue #20）: 現在の選択をサムネイル付き
+                // チップ行で示し、行全体のクリックで別パネルのピッカーを開く
+                // （「変更」ボタンは置かない。テキスト Menu 方式は廃止）。
+                // 一覧の最新化は、ポップオーバー表示時（このビューの onAppear）と
+                // ピッカーを開くたびの再取得で行う（Issue #8 の方針を継承）。
+                VStack(alignment: .leading, spacing: 4) {
                     Text("録画対象")
-                    Menu {
-                        targetMenuItems
-                    } label: {
-                        Text(targetSelectionLabel)
-                    }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    targetChip
                 }
 
                 // マイクの選択（FR-03）。先頭は「システム既定」
@@ -235,73 +232,56 @@ private struct MenuContentView: View {
         .help(help)
     }
 
-    /// 録画対象メニューの中身（Issue #8）。Menu の中身は開くたびに再構築される
-    /// ため、ここの onAppear で一覧を取り直すと「選択肢を開くたびに最新化」になる。
-    /// 現在の選択にはチェックを付ける。
-    @ViewBuilder
-    private var targetMenuItems: some View {
-        Group {
-            Section("画面全体") {
-                ForEach(recorder.displayOptions, id: \.displayID) { display in
-                    Button {
-                        recorder.targetSelection = .display(display.displayID)
-                    } label: {
-                        if case .display(let selectedID) = recorder.targetSelection,
-                           selectedID == display.displayID {
-                            Label(display.listLabel, systemImage: "checkmark")
-                        } else {
-                            Text(display.listLabel)
-                        }
-                    }
+    /// 録画対象のチップ行（FR-18）。構成要素はモック準拠:
+    /// 左に小サムネイル、その右に2行テキスト（1行目: ウィンドウ名／ディスプレイ名／
+    /// アプリ名、2行目: 「アプリ名 ・ 種別」）。「変更」ボタンは置かず、
+    /// 行全体をボタンにしてクリックでピッカーを開く。
+    private var targetChip: some View {
+        Button {
+            recorder.showTargetPicker()
+        } label: {
+            HStack(spacing: 10) {
+                chipThumbnail
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(recorder.targetChipTitle)
+                        .lineLimit(1)
+                    Text(recorder.targetChipSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+                Spacer(minLength: 0)
             }
-            Section("ウィンドウ") {
-                ForEach(recorder.windowOptions, id: \.windowID) { window in
-                    Button {
-                        recorder.targetSelection = .window(window.windowID)
-                    } label: {
-                        if case .window(let selectedID) = recorder.targetSelection,
-                           selectedID == window.windowID {
-                            Label(window.listLabel, systemImage: "checkmark")
-                        } else {
-                            Text(window.listLabel)
-                        }
-                    }
-                }
-            }
-            Section("アプリ") {
-                ForEach(recorder.applicationOptions, id: \.processID) { app in
-                    Button {
-                        recorder.targetSelection = .application(
-                            bundleIdentifier: app.bundleIdentifier,
-                            processID: app.processID
-                        )
-                    } label: {
-                        if case .application(let selectedBundleID, let selectedPID) = recorder.targetSelection,
-                           selectedBundleID == app.bundleIdentifier, selectedPID == app.processID {
-                            Label(app.listLabel, systemImage: "checkmark")
-                        } else {
-                            Text(app.listLabel)
-                        }
-                    }
-                }
-            }
+            .padding(7)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+            .contentShape(Rectangle())
         }
-        .onAppear { recorder.refreshCaptureTargets() }
+        .buttonStyle(.plain)
     }
 
-    /// 対象メニューのラベルに出す現在の選択名。一覧に見つからなければ汎用文言。
-    private var targetSelectionLabel: String {
-        switch recorder.targetSelection {
-        case .display(let displayID):
-            return recorder.displayOptions.first { $0.displayID == displayID }?.listLabel ?? "対象を選択"
-        case .window(let windowID):
-            return recorder.windowOptions.first { $0.windowID == windowID }?.listLabel ?? "対象を選択"
-        case .application(let bundleIdentifier, let processID):
-            return recorder.applicationOptions.first {
-                $0.bundleIdentifier == bundleIdentifier && $0.processID == processID
-            }?.listLabel ?? "対象を選択"
+    /// チップ行左の小サムネイル（56×36）。サムネイルが用意できない場合は
+    /// アプリアイコン、それも無ければディスプレイのシンボルで代替する。
+    @ViewBuilder
+    private var chipThumbnail: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Color.secondary.opacity(0.15))
+            if let thumbnail = recorder.targetChipThumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else if let icon = recorder.targetChipIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 24, height: 24)
+            } else {
+                Image(systemName: "display")
+                    .foregroundStyle(.secondary)
+            }
         }
+        .frame(width: 56, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     /// 権限がない場合の案内（画面収録・マイク）。
