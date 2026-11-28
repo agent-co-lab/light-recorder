@@ -37,17 +37,19 @@ private struct MenuContentView: View {
 
             if !recorder.isRecording {
                 // 録画対象の選択（画面全体／特定ウィンドウ／特定アプリ）。
+                // マイクの Picker と形を揃え、ラベルはコントロールの外に置き、
+                // Menu ボタン側には現在の選択名だけを出す（Issue #13）。
                 // Menu は開くたびに中身が再構築されるため、中身の onAppear で
                 // 一覧を取り直し「選択肢を開くたびに最新化」する（Issue #8）。
-                Menu {
-                    targetMenuItems
-                } label: {
-                    Text("録画対象: \(targetSelectionLabel)")
+                // 手動の「対象リストを更新」ボタンは #8 の実機確認を受けて廃止。
+                HStack {
+                    Text("録画対象")
+                    Menu {
+                        targetMenuItems
+                    } label: {
+                        Text(targetSelectionLabel)
+                    }
                 }
-                Button("対象リストを更新") {
-                    recorder.refreshCaptureTargets()
-                }
-                .font(.caption)
 
                 // マイクの選択（FR-03）。先頭は「システム既定」
                 Picker("マイク", selection: $recorder.selectedMicrophoneOptionID) {
@@ -93,33 +95,13 @@ private struct MenuContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let saved = recorder.lastSavedURL, recorder.phase == .idle {
-                // 保存先パスは折り返して全文読めるようにする（Issue #4）。
-                // ポップアップ幅は変えず、折り返し＋選択可＋コピー/Finder で対応する。
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("保存先: \(saved.path)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    HStack(spacing: 8) {
-                        Button("パスをコピー") {
-                            copyToPasteboard(saved.path)
-                        }
-                        Button("Finderで開く") {
-                            NSWorkspace.shared.activateFileViewerSelecting([saved])
-                        }
-                    }
-                    .font(.caption)
-                }
+            if recorder.phase == .idle, recorder.lastSavedURL != nil {
+                savedFileSection
             }
             if let finalize = recorder.lastFinalizeSeconds {
                 Text(String(format: "確定時間: %.2f 秒", finalize))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if recorder.phase == .idle, recorder.lastSavedURL != nil {
-                remuxSection
             }
             if let message = recorder.errorMessage {
                 // エラー文も見切れないよう折り返し＋選択可にし、コピーを付ける（Issue #4）
@@ -151,43 +133,82 @@ private struct MenuContentView: View {
         }
     }
 
-    /// 後変換（通常MP4へのリマックス）の状態表示と実行ボタン。
-    /// 録画停止後に手動で実行する機能で、自動変換はしない（ADR-0003）。
+    /// 保存済みファイルと後変換（通常MP4へのリマックス）の表示（Issue #13）。
+    /// ファイル名＋アイコンボタンの行形式に統合した。フルパスはコピーボタンで
+    /// 取得する（#4 のフルパス表示はユーザー指示によりこの形式へ置き換え）。
+    /// 後変換は録画停止後に手動で実行する機能で、自動変換はしない（ADR-0003）。
     @ViewBuilder
-    private var remuxSection: some View {
-        switch recorder.remuxPhase {
-        case .idle, .failed:
-            Button("最後の録画を通常MP4に変換") {
-                recorder.remuxLastRecordingToStandardMP4()
-            }
-            .font(.caption)
-            if case .failed(let message) = recorder.remuxPhase {
-                HStack(alignment: .top, spacing: 6) {
-                    Text("変換に失敗しました: \(message)")
+    private var savedFileSection: some View {
+        if let saved = recorder.lastSavedURL {
+            VStack(alignment: .leading, spacing: 4) {
+                fileRow(for: saved, remuxButton: showsRemuxButton)
+                switch recorder.remuxPhase {
+                case .idle:
+                    EmptyView()
+                case .running:
+                    // 変換中はアイコンの代わりに行の下へ進捗を出す
+                    Text("通常MP4へ変換中…")
                         .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    Button("コピー") {
-                        copyToPasteboard(message)
+                        .foregroundStyle(.secondary)
+                    ProgressView(value: Double(recorder.remuxProgress))
+                case .completed(let outputURL):
+                    // 変換先ファイルも同じ形式の行で出す（変換アイコンは付けない）
+                    fileRow(for: outputURL, remuxButton: false)
+                case .failed(let message):
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("変換に失敗しました: \(message)")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        Button("コピー") {
+                            copyToPasteboard(message)
+                        }
+                        .font(.caption)
                     }
-                    .font(.caption)
                 }
             }
-        case .running:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("通常MP4へ変換中…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ProgressView(value: Double(recorder.remuxProgress))
-            }
-        case .completed(let outputURL):
-            Text("変換先: \(outputURL.path)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
         }
+    }
+
+    /// 変換アイコンを出す状態か（未実行／失敗時のみ。変換中・変換済みでは出さない。
+    /// 二重実行の防止自体は Recorder 側でも行っている）。
+    private var showsRemuxButton: Bool {
+        switch recorder.remuxPhase {
+        case .idle, .failed: return true
+        case .running, .completed: return false
+        }
+    }
+
+    /// ファイル1件分の行: ファイル名＋コピー／Finder のアイコンボタン。
+    /// remuxButton が true のときは通常MP4への変換アイコンも並べる。
+    private func fileRow(for url: URL, remuxButton: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(url.lastPathComponent)
+                .font(.caption)
+                .textSelection(.enabled)
+            iconButton("doc.on.doc", help: "パスをコピー") {
+                copyToPasteboard(url.path)
+            }
+            iconButton("folder", help: "Finderで開く") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            if remuxButton {
+                iconButton("arrow.triangle.2.circlepath", help: "通常MP4に変換") {
+                    recorder.remuxLastRecordingToStandardMP4()
+                }
+            }
+        }
+    }
+
+    /// アイコンだけの小さなボタン（ツールチップ付き）。
+    private func iconButton(_ systemName: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+        }
+        .buttonStyle(.borderless)
+        .font(.caption)
+        .help(help)
     }
 
     /// 録画対象メニューの中身（Issue #8）。Menu の中身は開くたびに再構築される
