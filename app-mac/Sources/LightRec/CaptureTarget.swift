@@ -98,9 +98,11 @@ enum CaptureTarget {
     // MARK: 座標変換（CG ↔ Cocoa）
 
     /// y 反転の基準になるプライマリ画面の高さ [pt]。
-    /// プライマリ画面は Cocoa 座標で frame.origin が .zero の画面として特定する。
+    /// CG グローバル座標におけるプライマリ画面の高さ（CGDisplayBounds）を
+    /// そのまま使う。NSScreen の origin 位置からプライマリ画面を推定する方式は
+    /// ディスプレイ構成によって誤ることがあるため使わない（Issue #7）。
     static var primaryScreenHeight: CGFloat {
-        (NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main)?.frame.height ?? 0
+        CGDisplayBounds(CGMainDisplayID()).height
     }
 
     /// 座標系の y を反転させる。CG（原点=左上、y下向き）↔ Cocoa（原点=左下、

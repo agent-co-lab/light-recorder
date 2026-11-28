@@ -387,27 +387,29 @@ final class Recorder: ObservableObject {
     }
 
     /// 録画中、対象の移動・リサイズに枠を追従させる。
-    /// コンテンツを再取得して選択を再解決し直す。解決できなくなったら枠だけ
-    /// 消す（録画自体の異常検知はストリーム側の onError に任せ、ここでは
-    /// 録画を止めない）。
+    /// コンテンツを再取得して選択を再解決し直す。再取得・再解決・frame 取得に
+    /// 失敗しても枠は消さない（Issue #7: 過渡的な失敗で枠が消えたままになる
+    /// 問題への対策。最後に表示できた位置を保持し、成功したときだけ更新する）。
+    /// 枠を消すのは録画停止・開始失敗のときだけ（hideBorderOverlay 経由）。
+    /// 録画自体の異常検知はストリーム側の onError に任せ、ここでは録画を止めない。
     private func startBorderFollowTimer(selection: CaptureTargetSelection) {
         borderFollowTimer?.invalidate()
-        borderFollowTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+        // async 文脈から scheduledTimer を作ると登録先 RunLoop が不確定になり
+        // 発火しないことがあるため、メイン RunLoop へ明示的に登録する（Issue #7）
+        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.phase == .recording else { return }
-                do {
-                    let content = try await CaptureEngine.fetchShareableContent()
-                    let target = try CaptureTargetResolver.resolve(selection, in: content)
-                    if let frame = target.frameInCGCoordinates(in: content) {
-                        self.borderOverlay.display(frameInCGCoordinates: frame)
-                    } else {
-                        self.borderOverlay.hide()
-                    }
-                } catch {
-                    self.borderOverlay.hide()
+                guard let content = try? await CaptureEngine.fetchShareableContent(),
+                      let target = try? CaptureTargetResolver.resolve(selection, in: content),
+                      let frame = target.frameInCGCoordinates(in: content) else {
+                    // 失敗時は枠を消さず、最後に表示できた位置のまま保持する
+                    return
                 }
+                self.borderOverlay.display(frameInCGCoordinates: frame)
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        borderFollowTimer = timer
     }
 
     private func hideBorderOverlay() {

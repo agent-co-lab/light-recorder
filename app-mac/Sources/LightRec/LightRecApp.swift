@@ -36,31 +36,14 @@ private struct MenuContentView: View {
                 .foregroundStyle(.secondary)
 
             if !recorder.isRecording {
-                // 録画対象の選択（画面全体／特定ウィンドウ／特定アプリ）
-                Picker("録画対象", selection: $recorder.targetSelection) {
-                    Section("画面全体") {
-                        ForEach(recorder.displayOptions, id: \.displayID) { display in
-                            Text(display.listLabel)
-                                .tag(CaptureTargetSelection.display(display.displayID))
-                        }
-                    }
-                    Section("ウィンドウ") {
-                        ForEach(recorder.windowOptions, id: \.windowID) { window in
-                            Text(window.listLabel)
-                                .tag(CaptureTargetSelection.window(window.windowID))
-                        }
-                    }
-                    Section("アプリ") {
-                        ForEach(recorder.applicationOptions, id: \.processID) { app in
-                            Text(app.listLabel)
-                                .tag(CaptureTargetSelection.application(
-                                    bundleIdentifier: app.bundleIdentifier,
-                                    processID: app.processID
-                                ))
-                        }
-                    }
+                // 録画対象の選択（画面全体／特定ウィンドウ／特定アプリ）。
+                // Menu は開くたびに中身が再構築されるため、中身の onAppear で
+                // 一覧を取り直し「選択肢を開くたびに最新化」する（Issue #8）。
+                Menu {
+                    targetMenuItems
+                } label: {
+                    Text("録画対象: \(targetSelectionLabel)")
                 }
-                .pickerStyle(.menu)
                 Button("対象リストを更新") {
                     recorder.refreshCaptureTargets()
                 }
@@ -204,6 +187,75 @@ private struct MenuContentView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+        }
+    }
+
+    /// 録画対象メニューの中身（Issue #8）。Menu の中身は開くたびに再構築される
+    /// ため、ここの onAppear で一覧を取り直すと「選択肢を開くたびに最新化」になる。
+    /// 現在の選択にはチェックを付ける。
+    @ViewBuilder
+    private var targetMenuItems: some View {
+        Group {
+            Section("画面全体") {
+                ForEach(recorder.displayOptions, id: \.displayID) { display in
+                    Button {
+                        recorder.targetSelection = .display(display.displayID)
+                    } label: {
+                        if case .display(let selectedID) = recorder.targetSelection,
+                           selectedID == display.displayID {
+                            Label(display.listLabel, systemImage: "checkmark")
+                        } else {
+                            Text(display.listLabel)
+                        }
+                    }
+                }
+            }
+            Section("ウィンドウ") {
+                ForEach(recorder.windowOptions, id: \.windowID) { window in
+                    Button {
+                        recorder.targetSelection = .window(window.windowID)
+                    } label: {
+                        if case .window(let selectedID) = recorder.targetSelection,
+                           selectedID == window.windowID {
+                            Label(window.listLabel, systemImage: "checkmark")
+                        } else {
+                            Text(window.listLabel)
+                        }
+                    }
+                }
+            }
+            Section("アプリ") {
+                ForEach(recorder.applicationOptions, id: \.processID) { app in
+                    Button {
+                        recorder.targetSelection = .application(
+                            bundleIdentifier: app.bundleIdentifier,
+                            processID: app.processID
+                        )
+                    } label: {
+                        if case .application(let selectedBundleID, let selectedPID) = recorder.targetSelection,
+                           selectedBundleID == app.bundleIdentifier, selectedPID == app.processID {
+                            Label(app.listLabel, systemImage: "checkmark")
+                        } else {
+                            Text(app.listLabel)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { recorder.refreshCaptureTargets() }
+    }
+
+    /// 対象メニューのラベルに出す現在の選択名。一覧に見つからなければ汎用文言。
+    private var targetSelectionLabel: String {
+        switch recorder.targetSelection {
+        case .display(let displayID):
+            return recorder.displayOptions.first { $0.displayID == displayID }?.listLabel ?? "対象を選択"
+        case .window(let windowID):
+            return recorder.windowOptions.first { $0.windowID == windowID }?.listLabel ?? "対象を選択"
+        case .application(let bundleIdentifier, let processID):
+            return recorder.applicationOptions.first {
+                $0.bundleIdentifier == bundleIdentifier && $0.processID == processID
+            }?.listLabel ?? "対象を選択"
         }
     }
 
