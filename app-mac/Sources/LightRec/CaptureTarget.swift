@@ -27,12 +27,13 @@ enum CaptureTarget {
 
     /// 出力ピクセル幅。ディスプレイ／アプリはディスプレイのピクセル寸法、
     /// ウィンドウはウィンドウの実ピクセル寸法（frame はポイント単位のため換算する）。
+    /// いずれも H.264 の都合で偶数へ丸める（Issue #1）。
     var pixelWidth: Int {
         switch self {
         case .display(let display):
-            return display.width
+            return Self.evenDimension(display.width)
         case .application(_, let display):
-            return display.width
+            return Self.evenDimension(display.width)
         case .window(let window):
             return Self.pixelSize(of: window).width
         }
@@ -41,12 +42,19 @@ enum CaptureTarget {
     var pixelHeight: Int {
         switch self {
         case .display(let display):
-            return display.height
+            return Self.evenDimension(display.height)
         case .application(_, let display):
-            return display.height
+            return Self.evenDimension(display.height)
         case .window(let window):
             return Self.pixelSize(of: window).height
         }
+    }
+
+    /// H.264 は偶数寸法が必要なため、ピクセル寸法を偶数へ切り捨てる（最小2）。
+    /// 奇数のままエンコーダや SCStreamConfiguration に渡すと、暗黙に丸められて
+    /// 指定寸法と出力寸法がずれることがあるため、入口で統一的に揃える。
+    static func evenDimension(_ value: Int) -> Int {
+        max(2, value - value % 2)
     }
 
     /// ウィンドウの実ピクセル寸法。
@@ -58,15 +66,74 @@ enum CaptureTarget {
             // どの条件で照合に失敗するかは実機で確認し、失敗が起きるなら換算方法を見直す。
             ?? Settings.defaultBackingScaleFactor
         return (
-            width: Int((window.frame.width * scale).rounded()),
-            height: Int((window.frame.height * scale).rounded())
+            width: evenDimension(Int((window.frame.width * scale).rounded())),
+            height: evenDimension(Int((window.frame.height * scale).rounded()))
         )
     }
 
-    /// フレーム（ポイント、グローバル座標）と最も大きく重なる NSScreen を返す。
+    /// 録画対象の現在の範囲（CG グローバル座標 [pt]、左上原点）。
+    /// 赤枠オーバーレイ（Issue #2）の表示位置決めに使う。位置は保持している
+    /// スナップショットではなく、渡された最新の SCShareableContent から引き直す。
+    /// - ディスプレイ: CGDisplayBounds。
+    /// - ウィンドウ: そのウィンドウの現在の frame。
+    /// - アプリ: そのアプリの全ウィンドウの frame の union（無ければディスプレイ bounds）。
+    func frameInCGCoordinates(in content: SCShareableContent) -> CGRect? {
+        switch self {
+        case .display(let display):
+            return CGDisplayBounds(display.displayID)
+        case .window(let window):
+            let current = content.windows.first { $0.windowID == window.windowID }
+            return (current ?? window).frame
+        case .application(let app, let display):
+            let frames = content.windows
+                .filter { $0.owningApplication?.processID == app.processID }
+                .map(\.frame)
+            guard let first = frames.first else {
+                return CGDisplayBounds(display.displayID)
+            }
+            return frames.dropFirst().reduce(first) { $0.union($1) }
+        }
+    }
+
+    // MARK: 座標変換（CG ↔ Cocoa）
+
+    /// y 反転の基準になるプライマリ画面の高さ [pt]。
+    /// プライマリ画面は Cocoa 座標で frame.origin が .zero の画面として特定する。
+    static var primaryScreenHeight: CGFloat {
+        (NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main)?.frame.height ?? 0
+    }
+
+    /// 座標系の y を反転させる。CG（原点=左上、y下向き）↔ Cocoa（原点=左下、
+    /// y上向き）の変換はこの式が双方向に成り立つため、両方向で使い回す。
+    private static func flippedY(_ rect: CGRect) -> CGRect {
+        CGRect(
+            x: rect.origin.x,
+            y: primaryScreenHeight - rect.origin.y - rect.height,
+            width: rect.width,
+            height: rect.height
+        )
+    }
+
+    /// CG グローバル座標 → Cocoa 座標。
+    /// SCWindow.frame など SCK / CoreGraphics 系の矩形を、NSScreen.frame や
+    /// NSWindow の frame と同じ土俵に載せるための変換。
+    static func cocoaFrame(fromCGFrame frame: CGRect) -> CGRect {
+        flippedY(frame)
+    }
+
+    /// Cocoa 座標 → CG グローバル座標。
+    static func cgFrame(fromCocoaFrame frame: CGRect) -> CGRect {
+        flippedY(frame)
+    }
+
+    /// フレーム（CG グローバル座標）と最も大きく重なる NSScreen を返す。
+    /// NSScreen.frame は Cocoa 座標なので、交差判定の前に座標変換する
+    /// （Issue #1: 変換せず直接 intersection すると、上下を逆転した位置で
+    /// 判定することになり、属するスクリーンを誤る）。
     static func screen(forFrame frame: CGRect) -> NSScreen? {
-        NSScreen.screens.max { a, b in
-            a.frame.intersection(frame).area < b.frame.intersection(frame).area
+        let cocoa = cocoaFrame(fromCGFrame: frame)
+        return NSScreen.screens.max { a, b in
+            a.frame.intersection(cocoa).area < b.frame.intersection(cocoa).area
         }
     }
 

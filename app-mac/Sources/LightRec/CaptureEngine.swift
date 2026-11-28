@@ -49,6 +49,10 @@ final class CaptureEngine: NSObject {
 
         let config = SCStreamConfiguration()
         // 解像度は等倍（D1）。寸法の決め方は対象ごとに CaptureTarget 側で定義する。
+        // 【決定（Issue #1）】出力寸法は録画開始時に固定し、録画中にウィンドウが
+        // リサイズされても変えない。途中で寸法を変えると MovieWriter のトラック
+        // 寸法と矛盾するためで、リサイズされた内容は SCK が固定寸法へ
+        // スケーリングして届ける前提とする。
         config.width = target.pixelWidth
         config.height = target.pixelHeight
         config.minimumFrameInterval = CMTime(value: 1, timescale: Settings.fps)
