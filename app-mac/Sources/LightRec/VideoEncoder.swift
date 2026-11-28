@@ -32,7 +32,7 @@ final class VideoEncoder {
             height: self.height,
             codecType: kCMVideoCodecType_H264,
             encoderSpecification: nil,
-            sourceImageBufferAttributes: nil,
+            imageBufferAttributes: nil,
             compressedDataAllocator: nil,
             outputCallback: vtOutputCallback,
             refcon: Unmanaged.passUnretained(self).toOpaque(),
