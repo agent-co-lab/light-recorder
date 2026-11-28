@@ -129,6 +129,35 @@ final class TargetPickerModel: ObservableObject {
     /// 確定／キャンセルでピッカーを閉じるときに呼ぶ（ウィンドウ管理側が差す）。
     var onFinish: (() -> Void)?
 
+    /// ウィンドウカードのサムネイル枠の縦横比（幅÷高さ）。ウィンドウごとに
+    /// ばらばらな枠だと一覧が見づらいため、ピッカーを表示するスクリーンの
+    /// 画面比率で一律に揃える（Issue #29）。開くたびにウィンドウ管理側
+    /// （TargetPickerWindowController.show）が更新する。画面全体カードの
+    /// 枠は対象外（ディスプレイ自体の比率が前提のため現行のまま）。
+    @Published private(set) var windowThumbnailAspectRatio: CGFloat = 16.0 / 10.0
+
+    /// 表示先スクリーンからウィンドウサムネイル枠の画面比率を求めて反映する。
+    func updateWindowThumbnailAspectRatio(for screen: NSScreen?) {
+        windowThumbnailAspectRatio = Self.screenPixelAspectRatio(of: screen)
+    }
+
+    /// スクリーンのピクセル寸法の比（幅÷高さ）。表示モード（CGDisplayMode）の
+    /// 実ピクセル寸法から取る（CaptureTarget.modePixelSize を再利用する）。
+    /// モードが取れない場合はスクリーンのフレーム（ポイント寸法）の比へ
+    /// フォールバックし、それも無ければ従来の 16:10 を返す。
+    private static func screenPixelAspectRatio(of screen: NSScreen?) -> CGFloat {
+        if let screen,
+           let displayID = CaptureTarget.displayID(of: screen),
+           let size = CaptureTarget.modePixelSize(of: displayID),
+           size.width > 0, size.height > 0 {
+            return CGFloat(size.width) / CGFloat(size.height)
+        }
+        if let screen, screen.frame.height > 0 {
+            return screen.frame.width / screen.frame.height
+        }
+        return 16.0 / 10.0
+    }
+
     private weak var recorder: Recorder?
     /// reload の世代。古い非同期結果で新しい一覧を上書きしないための番兵。
     private var reloadGeneration = 0
@@ -159,6 +188,7 @@ final class TargetPickerModel: ObservableObject {
                 let content = try await CaptureEngine.fetchShareableContent()
                 guard generation == reloadGeneration else { return }
                 Self.logDisplays(content)
+                Self.logAllWindows(content)
                 Self.logExcludedWindows(content)
                 recorder?.updateTargetOptions(from: content)
                 buildCards(from: content)
@@ -209,6 +239,29 @@ final class TargetPickerModel: ObservableObject {
             let frameW = Int(display.frame.width.rounded())
             let frameH = Int(display.frame.height.rounded())
             print("[LightRec] display id=\(display.displayID) name=\(matchedName ?? "unresolved") screenMatch=\(matchedName != nil) frame=\(frameW)x\(frameH)")
+        }
+    }
+
+    /// SCK が返したウィンドウ全件のダンプ（Issue #29）。
+    /// 他 Space のウィンドウが実機で一覧に出ない問題の切り分け用:
+    /// 取得は onScreenWindowsOnly: false（CaptureEngine.fetchShareableContent）
+    /// で、フィルタ（usableWindows）にも Space の条件は無いのに出ないため、
+    /// まず「SCK の返却に含まれているか」を証拠として残す。
+    /// - このダンプに他 Space のウィンドウ自体が無い → SCK が返していない
+    ///   （アプリ側の一覧構築では出せない）
+    /// - ダンプにあるのにカードが無い → フィルタ側の問題で、続けて出る
+    ///   除外ログ（logExcludedWindows）の reason と突き合わせられる
+    private static func logAllWindows(_ content: SCShareableContent) {
+        print("[LightRec] shareable windows count=\(content.windows.count)")
+        for window in content.windows {
+            let appName = window.owningApplication?.applicationName ?? "不明なアプリ"
+            let bundleID = window.owningApplication?.bundleIdentifier ?? "unknown"
+            let frame = window.frame
+            let x = Int(frame.origin.x.rounded())
+            let y = Int(frame.origin.y.rounded())
+            let w = Int(frame.width.rounded())
+            let h = Int(frame.height.rounded())
+            print("[LightRec] window title=\(window.title ?? "無題") app=\(appName) bundle=\(bundleID) layer=\(window.windowLayer) frame=\(x),\(y) \(w)x\(h)")
         }
     }
 
@@ -370,11 +423,11 @@ struct TargetPickerView: View {
             switch model.activeTab {
             case .displays:
                 cardGrid(cards: model.displayCards, minimumCardWidth: Settings.pickerDisplayCardMinWidth) { card in
-                    thumbnailCard(card)
+                    thumbnailCard(card, thumbnailAspectRatio: 16.0 / 10.0, thumbnailContentMode: .fill)
                 }
             case .windows:
                 cardGrid(cards: model.windowCards, minimumCardWidth: Settings.pickerCardMinWidth) { card in
-                    thumbnailCard(card)
+                    thumbnailCard(card, thumbnailAspectRatio: model.windowThumbnailAspectRatio, thumbnailContentMode: .fit)
                 }
             case .applications:
                 cardGrid(cards: model.applicationCards, minimumCardWidth: Settings.pickerCardMinWidth) { card in
@@ -423,9 +476,9 @@ struct TargetPickerView: View {
     /// - 画面全体: 2行テキスト（名前／補足）＋右端に寸法バッジ。アイコンなし
     /// - ウィンドウ: 左にアプリアイコン＋2行テキスト（タイトル／アプリ名）。バッジなし
     /// （TargetCard の icon/badge が nil かどうかで出し分ける）
-    private func thumbnailCard(_ card: TargetCard) -> some View {
+    private func thumbnailCard(_ card: TargetCard, thumbnailAspectRatio: CGFloat, thumbnailContentMode: ContentMode) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            thumbnailArea(card)
+            thumbnailArea(card, aspectRatio: thumbnailAspectRatio, imageContentMode: thumbnailContentMode)
             HStack(spacing: 6) {
                 if let icon = card.icon {
                     Image(nsImage: icon)
@@ -466,16 +519,21 @@ struct TargetPickerView: View {
         }
     }
 
-    /// カード上段のサムネイル領域（16:10 固定）。未着・失敗時はプレースホルダ:
-    /// ウィンドウはアプリアイコン、画面全体はディスプレイのシンボルを出す。
-    private func thumbnailArea(_ card: TargetCard) -> some View {
+    /// カード上段のサムネイル領域。枠の縦横比と画像の収め方はタブで異なる:
+    /// - 画面全体: 枠は 16:10 固定、画像は fill（従来どおり、Issue #29 の対象外）
+    /// - ウィンドウ: 枠は表示先スクリーンの画面比率で一律（Issue #29）。
+    ///   画像自体はアスペクトを保持したまま fit で中央に収め、余白は
+    ///   背景の矩形で受ける（引き伸ばし・切り取りはしない）
+    /// 未着・失敗時はプレースホルダ: ウィンドウはアプリアイコン、
+    /// 画面全体はディスプレイのシンボルを出す。
+    private func thumbnailArea(_ card: TargetCard, aspectRatio: CGFloat, imageContentMode: ContentMode) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.secondary.opacity(0.12))
             if let thumbnail = card.thumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .aspectRatio(contentMode: imageContentMode)
             } else if let icon = card.icon {
                 Image(nsImage: icon)
                     .resizable()
@@ -486,7 +544,7 @@ struct TargetPickerView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .aspectRatio(16.0 / 10.0, contentMode: .fit)
+        .aspectRatio(aspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 5))
     }
 
@@ -612,6 +670,9 @@ final class TargetPickerWindowController {
         self.window = window
         model.reload()
         let screen = window.screen ?? NSScreen.main
+        // ウィンドウカードのサムネイル枠は表示先スクリーンの画面比率で
+        // 揃える（Issue #29）。サイズ決定と同じスクリーンを基準にする。
+        model.updateWindowThumbnailAspectRatio(for: screen)
         window.setContentSize(Self.defaultContentSize(for: screen))
         window.center()
         NSApp.activate(ignoringOtherApps: true)
