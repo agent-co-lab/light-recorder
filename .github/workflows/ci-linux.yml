@@ -1,7 +1,18 @@
 name: ci-linux
+# CI minutes on the free org plan are limited (ADR-0009): run on push only
+# when the Rust core or this workflow changes; docs/SPEC/mac-only pushes skip.
 on:
   push:
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ci-linux.yml"
   workflow_dispatch:
+# A newer push to the same ref supersedes a still-running older run.
+concurrency:
+  group: ci-linux-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   cargo:
     runs-on: ubuntu-latest

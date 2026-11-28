@@ -1,10 +1,14 @@
 name: build-macos
+# Manual only (ADR-0009): macOS runners consume Actions minutes at a much
+# higher rate than Linux, and the org is on the free plan, so this does NOT
+# run on push. After changing app-mac/, run it by hand from the Actions tab
+# ("Run workflow") to get the Swift build check.
 on:
-  push:
-    paths:
-      - "app-mac/**"
-      - ".github/workflows/build-macos.yml"
   workflow_dispatch:
+# Only one manual build per ref at a time; a re-run cancels the stale one.
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   swift-build:
     # macOS 15+ is the supported floor (SPEC ADR-0006). macos-latest tracks

@@ -3,16 +3,18 @@
 軽量Web会議レコーダの Mac 側実装（Swift）。仕様の正本は上位の `../SPEC.md`、
 意思決定は `../docs/adr/` を参照。本 README はこのフォルダの構成と実機手順だけを扱う。
 
-> ⚠️ **未検証の明記**: このコードは Linux 環境で作成されており、**コンパイル確認も
-> 実機動作確認も行われていない**。API の使い方は Apple 公式ドキュメント／公式サンプルに
-> 沿わせたが、最初の実機ビルドでエラーが出たら、それを直すところから作業が始まる前提で読むこと。
+> ⚠️ **検証状況（2026-11-28 更新）**: このコードは Linux 環境で作成された。
+> **コンパイルは GitHub Actions の macOS ランナーで確認済み**（`swift build` 成功）。
+> ただし **実機動作確認（権限・録画・再生・性能）はまだ行われていない**。
+> 下記チェックリストで実機確認を進めること。
 
 ## 構成
 
 | ファイル | 役割 |
 |---|---|
 | `Package.swift` | Swift Package 定義（macOS 15+、executable ターゲット） |
-| `Info.plist` | .app バンドル組み立て用（利用目的文言 `NSScreenCaptureUsageDescription` / `NSMicrophoneUsageDescription`、`LSUIElement` でメニューバー常駐化） |
+| `Info.plist` | .app バンドル組み立て用（利用目的文言 `NSScreenCaptureUsageDescription` / `NSMicrophoneUsageDescription`、`LSUIElement` でメニューバー常駐化、`CFBundleIconFile` でアイコン指定） |
+| `AppIcon/` | アプリアイコン。`AppIcon.icns`（16〜512pt @1x/@2x）が配布用、`AppIcon-1024.png` がマスター、`icon-source.webp` が生成元の原画 |
 | `Sources/LightRec/LightRecApp.swift` | @main。MenuBarExtra の最小 UI（開始/停止、経過時間、想定サイズ、権限案内、ドロップ件数表示） |
 | `Sources/LightRec/Recorder.swift` | セッション統括。権限チェック、各部品の配線、開始/停止手順、確定時間の計測、保存先決定 |
 | `Sources/LightRec/CaptureEngine.swift` | ScreenCaptureKit。1本の SCStream で画面＋システム音声＋マイクを取得（ADR-0006/0008） |
@@ -56,6 +58,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/LightRec "$APP/Contents/MacOS/LightRec"
 cp Info.plist "$APP/Contents/Info.plist"
+cp AppIcon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # 署名（開発用: 手元の証明書があればそれを、なければ ad-hoc）
 codesign --force --deep --sign - "$APP"

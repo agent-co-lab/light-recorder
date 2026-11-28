@@ -12,5 +12,6 @@
 | [ADR-0006](0006-macos15-minimum-mic-in-sck-stream.md) | 対象下限は macOS 15。マイクも ScreenCaptureKit の同一ストリームで取る | Accepted |
 | [ADR-0007](0007-quality-based-vbr-bitrate.md) | ビットレートは品質ベースVBR（上限つき）。見積りは画面コンテンツの実測に基づく | Accepted |
 | [ADR-0008](0008-system-audio-via-sck-no-virtual-driver.md) | 相手の声は ScreenCaptureKit のシステム音声取得で取る（仮想ドライバ不要） | Accepted |
+| [ADR-0009](0009-ci-minutes-conservation-free-plan.md) | CI は無料枠の分数を節約する（Linux はパス限定の自動実行、macOS は手動実行のみ） | Accepted |
 
 未決事項（ADR化は決定してから）: SPEC.md §11 の D2 の最終確認状況、D3（音声トラック分離かミックスか）、D5（保存先・命名規則）。
