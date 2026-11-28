@@ -56,8 +56,18 @@ codesign --force --deep --sign - "$APP"
 
 ### 4. 起動する
 
+`LightRec.app` は手順2で **app-mac フォルダの中**に作られる
+（＝クローンした場所から見て `light-recorder/app-mac/LightRec.app`。
+ビルド成果物なので Git には入っていない）。app-mac にいる状態で:
+
 ```sh
 open LightRec.app
+```
+
+別のフォルダから開く場合はフルパスで指定する:
+
+```sh
+open ~/light-recorder/app-mac/LightRec.app   # ← clone した場所に読み替える
 ```
 
 ウィンドウは出ず、**メニューバーにアイコン（●）が出れば起動完了**。
