@@ -13,7 +13,14 @@ swift build -c release --scratch-path "$SCRATCH"
 BIN_PATH="$(swift build -c release --scratch-path "$SCRATCH" --show-bin-path)"
 
 APP=LightRec.app
-rm -rf "$APP"
+# 以前に sudo でビルドすると .app が root 所有になり、通常権限では消せない。
+# rm の生の権限エラーを並べる代わりに、対処法を案内して止まる。
+if [ -e "$APP" ] && ! rm -rf "$APP" 2>/dev/null; then
+  echo "エラー: $APP を削除できませんでした（sudo でビルドした名残で root 所有になっています）。"
+  echo "       次を1回だけ実行してから、このスクリプトを再実行してください:"
+  echo "       sudo rm -rf $APP ~/Library/Caches/LightRec"
+  exit 1
+fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH/LightRec" "$APP/Contents/MacOS/LightRec"
 cp Info.plist "$APP/Contents/Info.plist"
