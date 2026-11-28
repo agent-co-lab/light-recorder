@@ -315,12 +315,22 @@ enum CaptureTargetCatalog {
 // MARK: - 一覧表示ラベル
 
 extension SCDisplay {
-    /// ディスプレイ名（NSScreen.localizedName を displayID で対応付ける）。
-    /// ピッカーのカード名とチップ行のタイトルに使う（FR-18）。
-    var displayName: String {
+    /// NSScreen との対応付けで得たディスプレイ名（localizedName）。
+    /// 対応付けに失敗したら nil を返す。displayName のフォールバックと
+    /// 切り分けられるよう分けてある（Issue #23 の計装で成否をログに出す）。
+    var screenMatchedName: String? {
         NSScreen.screens
             .first { CaptureTarget.displayID(of: $0) == displayID }?
-            .localizedName ?? "ディスプレイ"
+            .localizedName
+    }
+
+    /// ディスプレイ名（NSScreen.localizedName を displayID で対応付ける）。
+    /// ピッカーのカード名とチップ行のタイトルに使う（FR-18）。
+    /// 対応付けに失敗した場合は汎用の「ディスプレイ」にフォールバックする。
+    /// 名前が引けないことを理由にディスプレイ自体を一覧から落とすことは
+    /// しない（Issue #23）。
+    var displayName: String {
+        screenMatchedName ?? "ディスプレイ"
     }
 
     var listLabel: String {

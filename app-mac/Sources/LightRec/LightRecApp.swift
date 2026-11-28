@@ -40,6 +40,44 @@ enum MenuBarPopover {
             window.orderOut(nil)
         }
     }
+
+    /// ポップオーバーを再び開く（FR-18 の開閉連動、Issue #22）。
+    ///
+    /// 開く公式 API もないため、ステータス項目のボタン（NSStatusBarButton）を
+    /// NSApp.windows のビュー階層から探して performClick する。performClick は
+    /// トグル動作なので、誤って呼ぶと開いているポップオーバーを閉じてしまう。
+    /// 安全条件:
+    /// - 呼び出しは「こちらで閉じた」ことを把握している場合に限る
+    ///   （Recorder の shouldReopenPopoverAfterPicker で管理する）
+    /// - 候補がちょうど1つに特定できない場合は、誤爆を避けて何もしない
+    ///   （print ログだけ出す）
+    static func reopen() {
+        let buttons = statusBarButtons()
+        guard buttons.count == 1, let button = buttons.first else {
+            print("[LightRec] popover reopen skipped: NSStatusBarButton candidates = \(buttons.count)")
+            return
+        }
+        button.performClick(nil)
+    }
+
+    /// 全ウィンドウのビュー階層を再帰探索し、NSStatusBarButton を集める。
+    private static func statusBarButtons() -> [NSStatusBarButton] {
+        var found: [NSStatusBarButton] = []
+        func walk(_ view: NSView) {
+            if let button = view as? NSStatusBarButton {
+                found.append(button)
+            }
+            for subview in view.subviews {
+                walk(subview)
+            }
+        }
+        for window in NSApp.windows {
+            if let contentView = window.contentView {
+                walk(contentView)
+            }
+        }
+        return found
+    }
 }
 
 private struct MenuContentView: View {
@@ -72,19 +110,17 @@ private struct MenuContentView: View {
                     targetChip
                 }
 
-                // マイクの選択（FR-03）。先頭は「システム既定」
-                Picker("マイク", selection: $recorder.selectedMicrophoneOptionID) {
-                    ForEach(recorder.microphoneOptions) { option in
-                        Text(option.name).tag(option.id)
-                    }
+                // マイクの選択（FR-03）。モックの形に合わせ、「マイク」ラベル
+                // の下に選択中のマイク名を示す全幅の行を置き、タップで選択
+                // メニューを開く。行自体が選択の明示を兼ねるため、以前の
+                // 「使用中のマイク: 〜」の別行は廃止した（Issue #22）。
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("マイク")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    microphoneRow
                 }
-                .pickerStyle(.menu)
             }
-
-            // FR-03: 掴むマイクの明示
-            Text("使用中のマイク: \(recorder.currentMicrophoneName)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
             if recorder.isRecording {
                 HStack {
@@ -98,15 +134,22 @@ private struct MenuContentView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                Button("停止") {
+                Button {
                     recorder.stopRecording()
+                } label: {
+                    primaryRecordLabel(title: "停止", isStop: true)
                 }
+                .buttonStyle(.plain)
                 .keyboardShortcut(".", modifiers: .command)
             } else {
-                Button("録画開始") {
+                Button {
                     recorder.startRecording()
+                } label: {
+                    primaryRecordLabel(title: "録画開始", isStop: false)
                 }
-                .disabled(recorder.phase != .idle || !recorder.screenAccessGranted || !recorder.microphoneAccessGranted)
+                .buttonStyle(.plain)
+                .disabled(!canStartRecording)
+                .opacity(canStartRecording ? 1 : 0.5)
                 .keyboardShortcut("r", modifiers: .command)
             }
 
@@ -282,6 +325,75 @@ private struct MenuContentView: View {
         }
         .frame(width: 56, height: 36)
         .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    /// マイク選択行（FR-03 / Issue #22）: 選択中のマイク名＋右端の chevron を
+    /// 示す全幅の行で、タップで選択肢のメニューを開く。選択肢の中身
+    /// （システム既定＋デバイス一覧）と ID 保持の仕組みは従来の Picker と同じ。
+    private var microphoneRow: some View {
+        Menu {
+            ForEach(recorder.microphoneOptions) { option in
+                Button {
+                    recorder.selectedMicrophoneOptionID = option.id
+                } label: {
+                    if option.id == recorder.selectedMicrophoneOptionID {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(selectedMicrophoneName)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+            .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+    }
+
+    /// マイク行に出す、選択中の選択肢の名前（先頭の選択肢は「システム既定」）。
+    private var selectedMicrophoneName: String {
+        recorder.microphoneOptions
+            .first { $0.id == recorder.selectedMicrophoneOptionID }?.name ?? "システム既定"
+    }
+
+    /// 録画開始ボタンが有効な状態か（従来の disabled 条件をそのまま使う）。
+    private var canStartRecording: Bool {
+        recorder.phase == .idle && recorder.screenAccessGranted && recorder.microphoneAccessGranted
+    }
+
+    /// 録画開始／停止ボタンのラベル（Issue #22）: モック準拠の全幅・大きめの
+    /// 赤いプライマリボタン（白いドット＋ラベル、角丸8、高さは縦 padding で
+    /// 確保）。停止はドットの代わりに白い四角を出す。
+    private func primaryRecordLabel(title: String, isStop: Bool) -> some View {
+        HStack(spacing: 7) {
+            if isStop {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.white)
+                    .frame(width: 10, height: 10)
+            } else {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 10, height: 10)
+            }
+            Text(title)
+                .fontWeight(.semibold)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.898, green: 0.282, blue: 0.302)))
+        .foregroundStyle(.white)
+        .contentShape(Rectangle())
     }
 
     /// 権限がない場合の案内（画面収録・マイク）。

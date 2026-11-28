@@ -41,10 +41,6 @@ final class Recorder: ObservableObject {
     @Published private(set) var screenAccessGranted = false
     @Published private(set) var microphoneAccessGranted = false
 
-    /// 掴んでいる（予定の）マイク名。FR-03: 黙って別のマイクを掴む事故を防ぐため表示する。
-    /// 選択中デバイスがある場合はその名前、なければシステム既定の入力デバイス名。
-    @Published private(set) var currentMicrophoneName: String = "不明"
-
     // MARK: 録画対象の選択
 
     /// 一覧（refreshCaptureTargets で取得したスナップショット。UI の Picker 用）
@@ -94,17 +90,44 @@ final class Recorder: ObservableObject {
         }
     }
 
+    /// ピッカーを開くときにこちらでポップオーバーを閉じたかどうか。
+    /// ピッカーが閉じたらポップオーバーを再び開く開閉連動（Issue #22）は、
+    /// このフラグが立っている場合に限って行う（再表示の performClick は
+    /// トグル動作のため、開いているポップオーバーへ誤爆すると閉じてしまう）。
+    private var shouldReopenPopoverAfterPicker = false
+
     /// 対象ピッカーを開く（開くたびに一覧とサムネイルを取り直す）。
+    /// ピッカーがポップオーバーに被って見づらくなるため、開くときに
+    /// ポップオーバーを閉じ、ピッカーが閉じたら再び開く（Issue #22）。
     func showTargetPicker() {
         if targetPickerController == nil {
-            targetPickerController = TargetPickerWindowController(recorder: self)
+            let controller = TargetPickerWindowController(recorder: self)
+            controller.onPickerClosed = { [weak self] in
+                self?.handleTargetPickerClosed()
+            }
+            targetPickerController = controller
         }
         targetPickerController?.show()
+        // ピッカーは通常の NSWindow なので、MenuBarPopover.close（表示中の
+        // NSPanel を対象に特定する）の対象にはならず誤って閉じられない
+        MenuBarPopover.close(excluding: borderOverlay.panelWindow)
+        shouldReopenPopoverAfterPicker = true
     }
 
     /// 対象ピッカーを閉じる（録画開始時に開いたままにしないため）。
+    /// この経路ではポップオーバーを再表示しない（録画開始フローと競合
+    /// させないため、先にフラグを落としてから閉じる）。
     func closeTargetPicker() {
+        shouldReopenPopoverAfterPicker = false
         targetPickerController?.close()
+    }
+
+    /// ピッカーが閉じたとき（確定／キャンセル／×のすべて）にコントローラ
+    /// から呼ばれる。こちらでポップオーバーを閉じた場合に限り再表示する。
+    private func handleTargetPickerClosed() {
+        guard shouldReopenPopoverAfterPicker else { return }
+        shouldReopenPopoverAfterPicker = false
+        MenuBarPopover.reopen()
     }
 
     // MARK: マイクの選択（FR-03）
@@ -113,9 +136,8 @@ final class Recorder: ObservableObject {
         MicrophoneOption(deviceID: nil, name: "システム既定"),
     ]
     /// 選択中マイクの選択肢ID（MicrophoneOption.id）。既定は「システム既定」。
-    @Published var selectedMicrophoneOptionID: String = MicrophoneOption.systemDefaultID {
-        didSet { updateCurrentMicrophoneName() }
-    }
+    /// 選択の明示はポップオーバーのマイク行自体が担う（FR-03 / Issue #22）。
+    @Published var selectedMicrophoneOptionID: String = MicrophoneOption.systemDefaultID
 
     /// SCStreamConfiguration.microphoneCaptureDeviceID へ渡す値。
     /// 「システム既定」選択時は nil（＝SCK の既定動作に任せる）。
@@ -250,16 +272,6 @@ final class Recorder: ObservableObject {
         if let deviceID = selectedMicrophoneDeviceID,
            !session.devices.contains(where: { $0.uniqueID == deviceID }) {
             selectedMicrophoneOptionID = MicrophoneOption.systemDefaultID
-        }
-        updateCurrentMicrophoneName()
-    }
-
-    private func updateCurrentMicrophoneName() {
-        if let deviceID = selectedMicrophoneDeviceID,
-           let option = microphoneOptions.first(where: { $0.deviceID == deviceID }) {
-            currentMicrophoneName = option.name
-        } else {
-            currentMicrophoneName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "システム既定"
         }
     }
 
