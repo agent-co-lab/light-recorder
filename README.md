@@ -42,6 +42,11 @@ cargo build --release
 cargo test --release   # 単体テスト（Timeline / キュー / 状態機械）
 ```
 
+## Macアプリの起動手順
+
+Mac アプリ（app-mac/）のビルド・署名・起動・権限付与までの最短手順は
+[app-mac/README.md の「起動手順（最短）」](app-mac/README.md) にまとめてある。
+
 ## Macへの差し替えポイント
 
 - キャプチャ: `SyntheticSource` → ScreenCaptureKit（画面＋システム音声、macOS 15+ならマイクも同一ストリーム）

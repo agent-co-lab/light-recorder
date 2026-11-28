@@ -3,10 +3,88 @@
 軽量Web会議レコーダの Mac 側実装（Swift）。仕様の正本は上位の `../SPEC.md`、
 意思決定は `../docs/adr/` を参照。本 README はこのフォルダの構成と実機手順だけを扱う。
 
-> ⚠️ **検証状況（2026-11-28 更新）**: このコードは Linux 環境で作成された。
-> **コンパイルは GitHub Actions の macOS ランナーで確認済み**（`swift build` 成功）。
-> ただし **実機動作確認（権限・録画・再生・性能）はまだ行われていない**。
-> 下記チェックリストで実機確認を進めること。
+> **検証状況（2026-11-28 更新）**: コンパイルは GitHub Actions の macOS ランナーで確認済み。
+> 実機（Mac）でのビルド・起動・録画開始も確認済み（新しい SDK 向けの修正は PR #6 で取り込み済み）。
+> 性能の実機実測（メモリ・CPU）と一部機能の実機確認は下記チェックリストで継続中。
+
+## 起動手順（最短）
+
+前提: macOS 15 以上、Xcode（または Swift ツールチェイン）。繰り返し使うなら
+Xcode に Apple ID を登録し、Apple Development 証明書を用意すること（理由は手順3）。
+
+### 1. コードを取得
+
+```sh
+git clone https://github.com/agent-co-lab/light-recorder
+cd light-recorder/app-mac
+```
+
+（取得済みなら `git pull` で main を最新にする）
+
+### 2. ビルドして .app に組み立てる
+
+```sh
+swift build -c release
+
+APP=LightRec.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp .build/release/LightRec "$APP/Contents/MacOS/LightRec"
+cp Info.plist "$APP/Contents/Info.plist"
+cp AppIcon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+```
+
+### 3. 署名する
+
+```sh
+# 使える証明書の確認（Apple Development: ... があればそれを使う）
+security find-identity -v -p codesigning
+
+codesign --force --deep --sign "Apple Development: <あなたの名前>" "$APP"
+```
+
+証明書がない場合は ad-hoc でも起動はできる:
+
+```sh
+codesign --force --deep --sign - "$APP"
+```
+
+> ⚠️ **ad-hoc 署名はビルドのたびに署名のアイデンティティが変わる**ため、画面収録などの
+> 許可（TCC）が引き継がれず、録画が開始できなくなることがある（実機で確認済みのハマりどころ）。
+> 繰り返し使うなら Apple Development 証明書＋固定の Bundle ID で署名すること。
+> 署名・証明書・TCC の状態は Mac ローカルのもので、Git 管理対象ではない。
+
+### 4. 起動する
+
+```sh
+open LightRec.app
+```
+
+ウィンドウは出ず、**メニューバーにアイコン（●）が出れば起動完了**。
+
+### 5. 権限を付与して再起動する
+
+1. メニューバーのアイコンを開くと権限案内が出るので、案内に従って許可する
+   - システム設定 > プライバシーとセキュリティ > **画面収録とシステムオーディオ録音** で LightRec を ON
+   - 同 > **マイク** で LightRec を ON
+2. 許可したら **アプリを一度終了して起動し直す**（画面収録の許可は再起動しないと反映されないことがある）
+
+### 6. 録画する
+
+1. メニューバーのアイコンを開く
+2. 録画対象（画面全体／ウィンドウ／アプリ）とマイクを選ぶ
+3. 「録画開始」→ 録画中は対象範囲に赤枠が出る →「停止」
+4. ファイルは `~/Movies/LightRec/lightrec-YYYYMMDD-HHmmss.mp4` に保存される。
+   停止後に「通常MP4に変換しますか？」ダイアログが出たら、必要なら「変換する」
+   （変換先は同フォルダの `*-standard.mp4`）
+
+### うまく起動・録画できないとき
+
+| 症状 | 対処 |
+|---|---|
+| 録画開始ボタンが押せない／開始できない | 権限が付与されているか確認し、アプリを再起動。ad-hoc 署名で再ビルドした直後なら TCC がリセットされている（手順3の注意）。直らなければ `tccutil reset ScreenCapture com.example.lightrec` と `tccutil reset Microphone com.example.lightrec` で許可を消してから付け直す |
+| メニューバーにアイコンが出ない | `open LightRec.app` をもう一度。プロセスは `pgrep -fl LightRec` で確認できる |
+| 署名で失敗する | `security find-identity -v -p codesigning` に証明書があるか確認。なければ Xcode の Settings > Accounts で Apple ID を追加すると Apple Development 証明書が発行される |
 
 ## 構成
 
