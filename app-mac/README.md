@@ -18,6 +18,8 @@
 | `Sources/LightRec/LightRecApp.swift` | @main。MenuBarExtra の最小 UI（開始/停止、経過時間、想定サイズ、権限案内、ドロップ件数表示） |
 | `Sources/LightRec/Recorder.swift` | セッション統括。権限チェック、各部品の配線、開始/停止手順、確定時間の計測、保存先決定 |
 | `Sources/LightRec/CaptureEngine.swift` | ScreenCaptureKit。1本の SCStream で画面＋システム音声＋マイクを取得（ADR-0006/0008） |
+| `Sources/LightRec/CaptureTarget.swift` | 録画対象（画面全体/ウィンドウ/アプリ）の選択モデル・一覧フィルタ・開始時の解決（FR-13、ADR-0010） |
+| `Sources/LightRec/Remuxer.swift` | 後変換。AVAssetExportSession のパススルーで通常MP4へ（FR-14、ADR-0003 の逃げ機能） |
 | `Sources/LightRec/VideoEncoder.swift` | VideoToolbox。IOSurface をそのまま渡すゼロコピー H.264 エンコード（ADR-0002） |
 | `Sources/LightRec/MovieWriter.swift` | AVAssetWriter。フラグメントMP4（`movieFragmentInterval`）書き出し（ADR-0003 の Mac 実装） |
 | `Sources/LightRec/Settings.swift` | チューニングパラメータの一元管理（SPEC.md §8） |
@@ -87,6 +89,9 @@ open "$APP"
 - [ ] 出力先がイヤホンでも相手の声が入っている
 - [ ] 録画ファイルが QuickTime Player でそのまま再生できる（映像・音声2トラック）
 - [ ] 権限を外した状態では案内表示が出て、録画開始ボタンが押せない
+- [ ] 録画対象の選択（FR-13）: ウィンドウ指定でそのウィンドウだけが録れる／アプリ指定で対象アプリのウィンドウだけが録れる／選択したウィンドウを閉じてから開始するとエラー表示になる（全画面に化けない）
+- [ ] マイク選択（FR-03）: イヤホンのマイクを選ぶと、そのマイクの声が入る（`microphoneCaptureDeviceID` への uniqueID 渡しが効くか。効かなければ ADR-0010 の留保どおり ID 形式を疑う）
+- [ ] 後変換（FR-14）: 変換した `-standard.mp4` が QuickTime 等で再生でき、音声2トラックとも鳴る
 
 性能実測（SPEC.md §2 の目標と突き合わせる）:
 - [ ] P1: 録画中のメモリ — アクティビティモニタ（または Instruments）で録画開始直後と
@@ -104,12 +109,10 @@ open "$APP"
 
 - **一時停止（FR-04）**: 未実装。AVAssetWriter の単一セッションでは停止区間の切り詰めに
   時刻の再マッピングが要るため、コア（Rust）側 Timeline との統合時に実装する。
-- **マイクのデバイス選択（FR-03 の選択部分）**: 現状はシステム既定のマイクを使い、名前だけ表示。
-  `SCStreamConfiguration.microphoneCaptureDeviceID` に渡す ID の形式を実機で確認してから実装する
-  （CaptureEngine.swift 内に TODO コメントあり）。
+- **マイク選択の ID 形式（FR-03）**: 選択UIと `microphoneCaptureDeviceID` への伝搬は実装済み。
+  渡している `AVCaptureDevice.uniqueID` が正しい形式かは実機未確認（CaptureEngine.swift 内に TODO コメントあり）。
 - **Rust コアとの統合**: 状態機械・Timeline・統計は現状 Swift 側の最小実装で代替。
   コア統合と自前 Muxer 化は将来課題（ADR-0003 の本来形）。
-- **後変換（通常MP4へのリマックス）**: ADR-0003 の逃げ機能。未実装（必要になったら追加）。
 - **プレビュー**: 非目標に近い扱いで未実装（SPEC.md §4: 既定OFF・本線から分岐させない）。
 - MovieWriter のドロップカウンタは表示専用に別スレッドから読んでいる（近似値でよい前提）。
   厳密な計測が必要になったら §8 のカウンタ設計に合わせて作り替える。

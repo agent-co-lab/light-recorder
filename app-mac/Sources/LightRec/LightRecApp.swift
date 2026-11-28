@@ -35,8 +35,48 @@ private struct MenuContentView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            if !recorder.isRecording {
+                // 録画対象の選択（画面全体／特定ウィンドウ／特定アプリ）
+                Picker("録画対象", selection: $recorder.targetSelection) {
+                    Section("画面全体") {
+                        ForEach(recorder.displayOptions, id: \.displayID) { display in
+                            Text(display.listLabel)
+                                .tag(CaptureTargetSelection.display(display.displayID))
+                        }
+                    }
+                    Section("ウィンドウ") {
+                        ForEach(recorder.windowOptions, id: \.windowID) { window in
+                            Text(window.listLabel)
+                                .tag(CaptureTargetSelection.window(window.windowID))
+                        }
+                    }
+                    Section("アプリ") {
+                        ForEach(recorder.applicationOptions, id: \.processID) { app in
+                            Text(app.listLabel)
+                                .tag(CaptureTargetSelection.application(
+                                    bundleIdentifier: app.bundleIdentifier,
+                                    processID: app.processID
+                                ))
+                        }
+                    }
+                }
+                .pickerStyle(.menu)
+                Button("対象リストを更新") {
+                    recorder.refreshCaptureTargets()
+                }
+                .font(.caption)
+
+                // マイクの選択（FR-03）。先頭は「システム既定」
+                Picker("マイク", selection: $recorder.selectedMicrophoneOptionID) {
+                    ForEach(recorder.microphoneOptions) { option in
+                        Text(option.name).tag(option.id)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
             // FR-03: 掴むマイクの明示
-            Text("マイク: \(recorder.currentMicrophoneName)（システム既定）")
+            Text("使用中のマイク: \(recorder.currentMicrophoneName)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -81,6 +121,9 @@ private struct MenuContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if recorder.phase == .idle, recorder.lastSavedURL != nil {
+                remuxSection
+            }
             if let message = recorder.errorMessage {
                 Text(message)
                     .font(.caption)
@@ -99,6 +142,38 @@ private struct MenuContentView: View {
         .frame(width: 320)
         .onAppear {
             recorder.refreshPermissions()
+            recorder.refreshCaptureTargets()
+        }
+    }
+
+    /// 後変換（通常MP4へのリマックス）の状態表示と実行ボタン。
+    /// 録画停止後に手動で実行する機能で、自動変換はしない（ADR-0003）。
+    @ViewBuilder
+    private var remuxSection: some View {
+        switch recorder.remuxPhase {
+        case .idle, .failed:
+            Button("最後の録画を通常MP4に変換") {
+                recorder.remuxLastRecordingToStandardMP4()
+            }
+            .font(.caption)
+            if case .failed(let message) = recorder.remuxPhase {
+                Text("変換に失敗しました: \(message)")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(3)
+            }
+        case .running:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("通常MP4へ変換中…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ProgressView(value: Double(recorder.remuxProgress))
+            }
+        case .completed(let outputURL):
+            Text("変換先: \(outputURL.path)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
     }
 

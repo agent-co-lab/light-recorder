@@ -14,6 +14,29 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+/// Post-conversion ("remux"): fragmented MP4 -> regular MP4 by stream copy
+/// (SPEC.md §6 escape hatch, ADR-0003). No re-encode: packets are copied and
+/// the index is rebuilt with moov at the front (+faststart), so the cost is
+/// sequential disk IO only and memory stays at ffmpeg's small IO buffers.
+/// This is a separate, manually invoked operation — never part of recording.
+pub fn remux(input: &Path, output: &Path) -> io::Result<std::time::Duration> {
+    let started = Instant::now();
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(input)
+        .args(["-map", "0", "-c", "copy", "-movflags", "+faststart"])
+        .arg(output)
+        .status()?;
+    if status.success() {
+        Ok(started.elapsed())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("ffmpeg remux failed with status {status}"),
+        ))
+    }
+}
+
 pub struct FfmpegEncoder {
     child: Child,
     dir: PathBuf,

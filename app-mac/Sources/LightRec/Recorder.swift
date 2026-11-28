@@ -2,6 +2,19 @@ import AVFoundation
 import CoreGraphics
 import CoreMedia
 import Foundation
+import ScreenCaptureKit
+
+/// マイクの選択肢（UI の Picker 用）。先頭は常に「システム既定」。
+struct MicrophoneOption: Identifiable, Equatable {
+    /// 「システム既定」選択肢の ID（実デバイスの uniqueID とは衝突しない値にする）
+    static let systemDefaultID = "system-default"
+
+    /// AVCaptureDevice.uniqueID。システム既定の選択肢では nil。
+    let deviceID: String?
+    let name: String
+
+    var id: String { deviceID ?? Self.systemDefaultID }
+}
 
 /// 録画セッションの統括（状態・権限・UI への公開値）。
 /// CaptureEngine → VideoEncoder → MovieWriter の配線と、開始/停止の手順を担う。
@@ -28,9 +41,48 @@ final class Recorder: ObservableObject {
     @Published private(set) var microphoneAccessGranted = false
 
     /// 掴んでいる（予定の）マイク名。FR-03: 黙って別のマイクを掴む事故を防ぐため表示する。
-    /// SCK 側のデバイス指定は未実装（CaptureEngine の TODO 参照）のため、現状は
-    /// 「システム既定の入力」の表示のみ。
+    /// 選択中デバイスがある場合はその名前、なければシステム既定の入力デバイス名。
     @Published private(set) var currentMicrophoneName: String = "不明"
+
+    // MARK: 録画対象の選択
+
+    /// 一覧（refreshCaptureTargets で取得したスナップショット。UI の Picker 用）
+    @Published private(set) var displayOptions: [SCDisplay] = []
+    @Published private(set) var windowOptions: [SCWindow] = []
+    @Published private(set) var applicationOptions: [SCRunningApplication] = []
+    /// 現在の選択（IDのみ保持。実体は開始時に再取得して解決する）
+    @Published var targetSelection: CaptureTargetSelection = .display(0)
+
+    // MARK: マイクの選択（FR-03）
+
+    @Published private(set) var microphoneOptions: [MicrophoneOption] = [
+        MicrophoneOption(deviceID: nil, name: "システム既定"),
+    ]
+    /// 選択中マイクの選択肢ID（MicrophoneOption.id）。既定は「システム既定」。
+    @Published var selectedMicrophoneOptionID: String = MicrophoneOption.systemDefaultID {
+        didSet { updateCurrentMicrophoneName() }
+    }
+
+    /// SCStreamConfiguration.microphoneCaptureDeviceID へ渡す値。
+    /// 「システム既定」選択時は nil（＝SCK の既定動作に任せる）。
+    var selectedMicrophoneDeviceID: String? {
+        selectedMicrophoneOptionID == MicrophoneOption.systemDefaultID ? nil : selectedMicrophoneOptionID
+    }
+
+    // MARK: 後変換（通常MP4へのリマックス）
+
+    enum RemuxPhase {
+        case idle
+        case running
+        case completed(URL)
+        case failed(String)
+    }
+
+    @Published private(set) var remuxPhase: RemuxPhase = .idle
+    @Published private(set) var remuxProgress: Float = 0
+
+    private var remuxer: Remuxer?
+    private var remuxTimer: Timer?
 
     private var engine: CaptureEngine?
     private var encoder: VideoEncoder?
@@ -46,7 +98,79 @@ final class Recorder: ObservableObject {
     func refreshPermissions() {
         screenAccessGranted = CGPreflightScreenCaptureAccess()
         microphoneAccessGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        currentMicrophoneName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "システム既定"
+        refreshMicrophoneOptions()
+    }
+
+    // MARK: 録画対象・マイクの一覧
+
+    /// SCShareableContent を取得し、録画対象の一覧を更新する。
+    /// 選択中だった対象が一覧から消えていたら、先頭ディスプレイへ戻す
+    /// （これは一覧表示上の選択の付け替えであり、録画開始時の解決ではない。
+    /// 開始時に消えていた場合はフォールバックせずエラーにする）。
+    func refreshCaptureTargets() {
+        Task {
+            do {
+                let content = try await CaptureEngine.fetchShareableContent()
+                displayOptions = content.displays
+                windowOptions = CaptureTargetCatalog.usableWindows(from: content)
+                applicationOptions = CaptureTargetCatalog.usableApplications(from: content)
+                targetSelection = validatedSelection()
+            } catch {
+                // 画面収録の許可がない等。一覧は空のままにし、案内表示に任せる
+                displayOptions = []
+                windowOptions = []
+                applicationOptions = []
+            }
+        }
+    }
+
+    private func validatedSelection() -> CaptureTargetSelection {
+        switch targetSelection {
+        case .display(let displayID):
+            if displayOptions.contains(where: { $0.displayID == displayID }) { return targetSelection }
+        case .window(let windowID):
+            if windowOptions.contains(where: { $0.windowID == windowID }) { return targetSelection }
+        case .application(let bundleIdentifier, let processID):
+            if applicationOptions.contains(where: {
+                $0.bundleIdentifier == bundleIdentifier && $0.processID == processID
+            }) { return targetSelection }
+        }
+        if let first = displayOptions.first {
+            return .display(first.displayID)
+        }
+        return targetSelection
+    }
+
+    /// 音声入力デバイスを列挙し直し、マイクの選択肢を更新する（FR-03）。
+    /// TODO(実機確認): DiscoverySession の deviceTypes に .microphone / .external を
+    /// 指定した列挙で、内蔵マイク・イヤホン・USBマイクがすべて拾えるかは実機未確認。
+    /// 拾えない種類があれば deviceTypes の指定を見直すこと。
+    private func refreshMicrophoneOptions() {
+        let session = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone, .external],
+            mediaType: .audio,
+            position: .unspecified
+        )
+        var options = [MicrophoneOption(deviceID: nil, name: "システム既定")]
+        options += session.devices
+            .sorted { $0.localizedName < $1.localizedName }
+            .map { MicrophoneOption(deviceID: $0.uniqueID, name: $0.localizedName) }
+        microphoneOptions = options
+        // 選択中デバイスが抜かれていたら「システム既定」へ戻す
+        if let deviceID = selectedMicrophoneDeviceID,
+           !session.devices.contains(where: { $0.uniqueID == deviceID }) {
+            selectedMicrophoneOptionID = MicrophoneOption.systemDefaultID
+        }
+        updateCurrentMicrophoneName()
+    }
+
+    private func updateCurrentMicrophoneName() {
+        if let deviceID = selectedMicrophoneDeviceID,
+           let option = microphoneOptions.first(where: { $0.deviceID == deviceID }) {
+            currentMicrophoneName = option.name
+        } else {
+            currentMicrophoneName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "システム既定"
+        }
     }
 
     /// 画面収録の許可ダイアログを出す（許可済みなら何も起きない）。
@@ -96,15 +220,25 @@ final class Recorder: ObservableObject {
         lastFinalizeSeconds = nil
         droppedCount = 0
         encoderDroppedFrames = 0
+        remuxPhase = .idle
+        remuxProgress = 0
+
+        // 開始時点の選択を控える（解決は最新の SCShareableContent に対して行う）
+        let selection = targetSelection
+        let microphoneDeviceID = selectedMicrophoneDeviceID
 
         Task {
             do {
                 let engine = CaptureEngine()
-                let (_, display) = try await engine.fetchMainDisplay()
+                // 対象は開始時に再取得して解決する。選択したウィンドウ/アプリが
+                // 消えていたら CaptureError.targetUnavailable になり、エラー表示で
+                // 終わる（黙って全画面で録り始めることはしない）。
+                let content = try await CaptureEngine.fetchShareableContent()
+                let target = try CaptureTargetResolver.resolve(selection, in: content)
 
                 let outputURL = try Self.makeOutputURL()
                 let writer = try MovieWriter(outputURL: outputURL)
-                let encoder = try VideoEncoder(width: display.width, height: display.height)
+                let encoder = try VideoEncoder(width: target.pixelWidth, height: target.pixelHeight)
 
                 // 配線: SCK →（映像）VT → Writer /（音声）Writer
                 encoder.onEncodedSample = { [weak writer] sample in
@@ -143,12 +277,16 @@ final class Recorder: ObservableObject {
                 self.writer = writer
                 self.lastSavedURL = outputURL
 
-                try await engine.start(display: display)
+                try await engine.start(target: target, microphoneDeviceID: microphoneDeviceID)
 
                 recordingStartedAt = Date()
                 elapsedSeconds = 0
                 phase = .recording
                 startTimer()
+            } catch CaptureError.targetUnavailable {
+                phase = .idle
+                errorMessage = "選択した録画対象が見つかりませんでした（ウィンドウが閉じられた、またはアプリが終了した可能性があります）。対象を選び直してください。"
+                refreshCaptureTargets()
             } catch {
                 phase = .idle
                 // SCShareableContent の取得失敗は、ほぼ画面収録の許可不足
@@ -186,6 +324,40 @@ final class Recorder: ObservableObject {
                     self.phase = .idle
                 }
             }
+        }
+    }
+
+    // MARK: 後変換（通常MP4へのリマックス）
+
+    /// 最後に保存した録画を通常MP4へ変換する（手動実行のみ、自動変換はしない）。
+    /// 録画中・変換中は実行できない（二重実行防止）。
+    func remuxLastRecordingToStandardMP4() {
+        guard phase == .idle, let source = lastSavedURL else { return }
+        if case .running = remuxPhase { return }
+
+        let remuxer = Remuxer()
+        self.remuxer = remuxer
+        remuxPhase = .running
+        remuxProgress = 0
+
+        remuxTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self, weak remuxer] _ in
+            Task { @MainActor in
+                guard let self, let remuxer else { return }
+                self.remuxProgress = remuxer.progress
+            }
+        }
+
+        Task {
+            do {
+                let output = try await remuxer.export(source: source)
+                remuxProgress = 1
+                remuxPhase = .completed(output)
+            } catch {
+                remuxPhase = .failed(error.localizedDescription)
+            }
+            remuxTimer?.invalidate()
+            remuxTimer = nil
+            self.remuxer = nil
         }
     }
 

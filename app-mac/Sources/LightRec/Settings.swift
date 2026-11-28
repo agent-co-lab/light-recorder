@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// チューニング可能パラメータの一元管理（SPEC.md §8）。
@@ -54,4 +55,19 @@ enum Settings {
     static func estimatedFileBytes(seconds: TimeInterval) -> Int64 {
         Int64(Double(estimatedTotalBitRateBps) / 8.0 * seconds)
     }
+
+    // MARK: 録画対象の選択
+
+    /// ウィンドウ一覧に出す最小の一辺 [pt]。これ未満の極小ウィンドウ
+    /// （ツールチップや不可視の補助ウィンドウ等）は一覧から除外する。
+    static let minimumWindowSidePoints: CGFloat = 100
+
+    /// ウィンドウが属するスクリーンを特定できない場合の backingScaleFactor 既定値。
+    /// Retina 前提の暫定値であり、実機で照合に失敗するケースがあれば見直す。
+    static let defaultBackingScaleFactor: CGFloat = 2.0
+
+    // MARK: 後変換（通常MP4へのリマックス）
+
+    /// 変換後ファイル名の接尾辞: 元ファイル名 + この接尾辞 + ".mp4"。
+    static let remuxedFileSuffix = "-standard"
 }

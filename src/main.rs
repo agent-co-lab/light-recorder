@@ -21,8 +21,37 @@ fn getu(args: &[String], key: &str, default: u32) -> u32 {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().cloned().unwrap_or_else(|| "record".to_string());
+    if mode == "remux" {
+        // lightrec remux --in FRAG.mp4 --out STANDARD.mp4
+        let input = match get(&args, "--in") {
+            Some(p) => PathBuf::from(p),
+            None => {
+                eprintln!("usage: lightrec remux --in FRAG.mp4 --out STANDARD.mp4");
+                return ExitCode::from(2);
+            }
+        };
+        let output = PathBuf::from(
+            get(&args, "--out").unwrap_or_else(|| "remuxed.mp4".to_string()),
+        );
+        let in_bytes = std::fs::metadata(&input).map(|m| m.len()).unwrap_or(0);
+        return match lightrec::encoder::remux(&input, &output) {
+            Ok(elapsed) => {
+                let out_bytes = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+                println!("remux_in={}", input.display());
+                println!("remux_out={}", output.display());
+                println!("remux_seconds={:.3}", elapsed.as_secs_f64());
+                println!("in_bytes={in_bytes}");
+                println!("out_bytes={out_bytes}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if mode != "record" && mode != "bench" {
-        eprintln!("usage: lightrec <record|bench> --out FILE --seconds N [options]");
+        eprintln!("usage: lightrec <record|bench|remux> --out FILE --seconds N [options]");
         return ExitCode::from(2);
     }
     let bench = mode == "bench";

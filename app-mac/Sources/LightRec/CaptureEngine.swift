@@ -24,26 +24,33 @@ final class CaptureEngine: NSObject {
     private let audioQueue = DispatchQueue(label: "jp.lightrec.capture.audio")
     private let micQueue = DispatchQueue(label: "jp.lightrec.capture.mic")
 
-    /// 共有可能コンテンツを取得し、メインディスプレイを返す。
+    /// 共有可能コンテンツ（ディスプレイ／ウィンドウ／実行中アプリ）を取得する。
     /// 画面収録の許可がない場合はここで throw する（呼び出し側で案内表示に使う）。
-    func fetchMainDisplay() async throws -> (content: SCShareableContent, display: SCDisplay) {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw CaptureError.noDisplay
-        }
-        return (content, display)
+    static func fetchShareableContent() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
 
-    /// ストリームを開始する。display は fetchMainDisplay() で得たもの。
-    func start(display: SCDisplay) async throws {
-        // 自アプリ（録画アプリ自身）を映像から除外はしないが、音は除外する
+    /// ストリームを開始する。
+    /// - target: 解決済みの録画対象（CaptureTargetResolver で解決したもの）。
+    /// - microphoneDeviceID: 使用するマイクのデバイスID。nil ならシステム既定。
+    func start(target: CaptureTarget, microphoneDeviceID: String?) async throws {
+        // 録画対象ごとのフィルタ（SPEC: 画面全体／特定ウィンドウ／特定アプリ）。
+        // 自アプリ（録画アプリ自身）の音は除外する
         // （自アプリの通知音・再生音の回り込み防止、ADR-0008）。
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter: SCContentFilter
+        switch target {
+        case .display(let display):
+            filter = SCContentFilter(display: display, excludingWindows: [])
+        case .window(let window):
+            filter = SCContentFilter(desktopIndependentWindow: window)
+        case .application(let app, let display):
+            filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        }
 
         let config = SCStreamConfiguration()
-        // 解像度は等倍（D1）。SCDisplay の width/height はピクセル単位。
-        config.width = display.width
-        config.height = display.height
+        // 解像度は等倍（D1）。寸法の決め方は対象ごとに CaptureTarget 側で定義する。
+        config.width = target.pixelWidth
+        config.height = target.pixelHeight
         config.minimumFrameInterval = CMTime(value: 1, timescale: Settings.fps)
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = Settings.captureQueueDepth
@@ -55,10 +62,13 @@ final class CaptureEngine: NSObject {
         config.channelCount = Settings.audioChannels
         // マイク（自分の声）を同一ストリームで取る（macOS 15+、ADR-0006）
         config.captureMicrophone = true
-        // TODO(実機確認): マイクのデバイス指定は config.microphoneCaptureDeviceID で
-        // 行えるはずだが、渡すべき ID の形式（AVCaptureDevice.uniqueID と同一か）を
-        // 実機で確認するまでは未設定（＝システム既定のマイク）にする。
-        // FR-03 のデバイス選択はこの確認後に実装する。
+        // マイクのデバイス選択（FR-03）。nil のままならシステム既定のマイク。
+        // TODO(実機確認): microphoneCaptureDeviceID に渡す ID が AVCaptureDevice.uniqueID
+        // でよいかは実機未確認。選択したマイクで実際に録れるか、デバイスを抜き差しした
+        // 場合の挙動（ID が変わらないか含む）を実機で確認すること。
+        if let microphoneDeviceID {
+            config.microphoneCaptureDeviceID = microphoneDeviceID
+        }
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: videoQueue)
@@ -77,6 +87,9 @@ final class CaptureEngine: NSObject {
 
 enum CaptureError: Error {
     case noDisplay
+    /// 選択した録画対象（ウィンドウ／アプリ／ディスプレイ）が、開始時点の
+    /// SCShareableContent にもう存在しない。全画面へのフォールバックはしない。
+    case targetUnavailable
 }
 
 // MARK: - SCStreamOutput
