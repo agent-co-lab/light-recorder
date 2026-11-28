@@ -1,0 +1,25 @@
+name: build-macos
+on:
+  push:
+    paths:
+      - "app-mac/**"
+      - ".github/workflows/build-macos.yml"
+  workflow_dispatch:
+jobs:
+  swift-build:
+    # macOS 15+ is the supported floor (SPEC ADR-0006). macos-latest tracks
+    # the newest image; the package itself declares .macOS(.v15).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Build app-mac package
+        working-directory: app-mac
+        run: swift build 2>&1 | tee /tmp/swift-build.log
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-build-log
+          path: /tmp/swift-build.log

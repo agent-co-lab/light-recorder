@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>LightRec</string>
+	<key>CFBundleDisplayName</key>
+	<string>LightRec</string>
+	<!-- TODO: 配布時に正式な Bundle ID へ差し替える（TCC の許可はこの ID に紐づく） -->
+	<key>CFBundleIdentifier</key>
+	<string>com.example.lightrec</string>
+	<key>CFBundleExecutable</key>
+	<string>LightRec</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<!-- メニューバー常駐型: Dock アイコンとアプリウィンドウを出さない -->
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Web会議の画面と相手の声を録画するために、画面収録とシステムオーディオの取得を行います。録画データはこのMacの中にのみ保存されます。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Web会議でのあなたの声を録音するために、マイクを使用します。録音データはこのMacの中にのみ保存されます。</string>
+</dict>
+</plist>

@@ -1,0 +1,16 @@
+[package]
+name = "lightrec"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight web-meeting recorder - platform-independent core prototype (Linux)"
+
+[lib]
+name = "lightrec"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lightrec"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
