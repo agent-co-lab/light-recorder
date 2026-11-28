@@ -31,6 +31,8 @@ final class RecordingBorderOverlay {
         let cocoaFrame = CaptureTarget.cocoaFrame(fromCGFrame: cgFrame)
         if let panel {
             panel.setFrame(cocoaFrame, display: true)
+            // 前面表示を再主張する（他のウィンドウに埋もれていた場合に備える、Issue #7）
+            panel.orderFrontRegardless()
             return
         }
 
@@ -52,7 +54,14 @@ final class RecordingBorderOverlay {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // キャプチャ対象から外す（映り込み防止。上記の TODO も参照）
         panel.sharingType = .none
-        panel.contentView = BorderView(lineWidth: borderLineWidth)
+        // 枠ビューはパネルの contentRect と同サイズで作り、パネルのリサイズにも
+        // autoresizing で追従させる（frame=.zero で作ると描画されないことがある、Issue #7）
+        let borderView = BorderView(
+            frame: NSRect(origin: .zero, size: cocoaFrame.size),
+            lineWidth: borderLineWidth
+        )
+        borderView.autoresizingMask = [.width, .height]
+        panel.contentView = borderView
         panel.orderFrontRegardless()
         self.panel = panel
     }
@@ -68,9 +77,9 @@ final class RecordingBorderOverlay {
 private final class BorderView: NSView {
     private let lineWidth: CGFloat
 
-    init(lineWidth: CGFloat) {
+    init(frame: NSRect, lineWidth: CGFloat) {
         self.lineWidth = lineWidth
-        super.init(frame: .zero)
+        super.init(frame: frame)
     }
 
     @available(*, unavailable)
