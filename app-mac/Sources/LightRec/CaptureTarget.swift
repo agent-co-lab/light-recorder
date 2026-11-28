@@ -283,13 +283,22 @@ enum CaptureTargetResolver {
 
 /// 一覧表示用フィルタとラベル。
 enum CaptureTargetCatalog {
-    /// ウィンドウ一覧に出すもの: タイトルあり・極小でない・自アプリ以外。
+    /// ウィンドウ一覧から除外するシステムウィンドウの所有アプリ
+    /// （WindowServer 本体）の bundle ID。「Display1Backstop」のような
+    /// 実体のない画面が黒いサムネイルで一覧に出てしまうため除外する
+    /// （Issue #25）。ピッカーのカード構築と Recorder の一覧構築は
+    /// どちらも usableWindows 経由なので、この1か所で両方に効く。
+    static let systemWindowOwnerBundleIdentifier = "com.apple.WindowServer"
+
+    /// ウィンドウ一覧に出すもの: タイトルあり・極小でない・自アプリ以外・
+    /// WindowServer 所有のシステムウィンドウ以外。
     static func usableWindows(from content: SCShareableContent) -> [SCWindow] {
         content.windows.filter { window in
             guard let title = window.title, !title.isEmpty else { return false }
             guard window.frame.width >= Settings.minimumWindowSidePoints,
                   window.frame.height >= Settings.minimumWindowSidePoints else { return false }
             guard window.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else { return false }
+            guard window.owningApplication?.bundleIdentifier != systemWindowOwnerBundleIdentifier else { return false }
             return true
         }
     }

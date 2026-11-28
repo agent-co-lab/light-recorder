@@ -159,6 +159,7 @@ final class TargetPickerModel: ObservableObject {
                 let content = try await CaptureEngine.fetchShareableContent()
                 guard generation == reloadGeneration else { return }
                 Self.logDisplays(content)
+                Self.logSystemWindows(content)
                 recorder?.updateTargetOptions(from: content)
                 buildCards(from: content)
                 // 再検証で選択が付け替わっていたら追随する。一覧に無い選択は
@@ -209,6 +210,20 @@ final class TargetPickerModel: ObservableObject {
             let frameH = Int(display.frame.height.rounded())
             print("[LightRec] display id=\(display.displayID) name=\(matchedName ?? "unresolved") screenMatch=\(matchedName != nil) frame=\(frameW)x\(frameH)")
         }
+    }
+
+    /// WindowServer 所有ウィンドウの除外件数の計装（Issue #25）。
+    /// 「Display1Backstop」等のシステムウィンドウが一覧から除かれた
+    /// ことを実機ログで確認できるようにする。除外自体は
+    /// CaptureTargetCatalog.usableWindows で行う（ピッカーと Recorder
+    /// の両方に効く）。
+    private static func logSystemWindows(_ content: SCShareableContent) {
+        let excluded = content.windows.filter {
+            $0.owningApplication?.bundleIdentifier == CaptureTargetCatalog.systemWindowOwnerBundleIdentifier
+        }
+        guard !excluded.isEmpty else { return }
+        let titles = excluded.map { $0.title ?? "無題" }.joined(separator: ", ")
+        print("[LightRec] system windows excluded count=\(excluded.count) titles=\(titles)")
     }
 
     private func buildCards(from content: SCShareableContent) {
@@ -301,13 +316,13 @@ struct TargetPickerView: View {
             Divider()
             footer
         }
-        // ウィンドウのリサイズに追随する（既定・最小サイズは Settings、Issue #22）
+        // ウィンドウのリサイズに追随する（最小サイズは Settings）。
+        // 既定サイズはディスプレイの縦横80%で、ウィンドウ側
+        // （TargetPickerWindowController）が開くたびに決める（Issue #25）。
         .frame(
             minWidth: Settings.pickerMinWidth,
-            idealWidth: Settings.pickerDefaultWidth,
             maxWidth: .infinity,
             minHeight: Settings.pickerMinHeight,
-            idealHeight: Settings.pickerDefaultHeight,
             maxHeight: .infinity
         )
     }
@@ -331,6 +346,9 @@ struct TargetPickerView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // 開いた直後にタブへフォーカスが当たってフォーカスリングが
+                // 出るのを防ぐ（Issue #25）。タブはクリックでのみ切り替える。
+                .focusable(false)
             }
         }
         .padding(.horizontal, 16)
@@ -347,15 +365,15 @@ struct TargetPickerView: View {
         } else {
             switch model.activeTab {
             case .displays:
-                cardGrid(cards: model.displayCards, columns: 2) { card in
+                cardGrid(cards: model.displayCards, minimumCardWidth: Settings.pickerDisplayCardMinWidth) { card in
                     thumbnailCard(card)
                 }
             case .windows:
-                cardGrid(cards: model.windowCards, columns: 3) { card in
+                cardGrid(cards: model.windowCards, minimumCardWidth: Settings.pickerCardMinWidth) { card in
                     thumbnailCard(card)
                 }
             case .applications:
-                cardGrid(cards: model.applicationCards, columns: 3) { card in
+                cardGrid(cards: model.applicationCards, minimumCardWidth: Settings.pickerCardMinWidth) { card in
                     appCard(card)
                 }
             }
@@ -368,9 +386,12 @@ struct TargetPickerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// カードのグリッド。固定列数ではなく、カード最小幅から入るだけ
+    /// 列を並べる適応型（Issue #25）: ウィンドウが広いほど一度に見える
+    /// サムネイルが増える。カード内の要素構成は変えない。
     private func cardGrid<Content: View>(
         cards: [TargetCard],
-        columns: Int,
+        minimumCardWidth: CGFloat,
         @ViewBuilder cardView: @escaping (TargetCard) -> Content
     ) -> some View {
         Group {
@@ -379,7 +400,7 @@ struct TargetPickerView: View {
             } else {
                 ScrollView {
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns),
+                        columns: [GridItem(.adaptive(minimum: minimumCardWidth), spacing: 12)],
                         spacing: 12
                     ) {
                         ForEach(cards) { card in
@@ -579,13 +600,35 @@ final class TargetPickerWindowController {
     }
 
     /// ピッカーを開き、一覧とサムネイルを取り直す。
+    /// 既定サイズは、表示先ディスプレイのフレームの縦・横それぞれ80%
+    /// （Issue #25）で、開くたびに再計算して適用する（前回ユーザーが
+    /// リサイズしていても、開くときは既定サイズに戻る）。
     func show() {
         let window = self.window ?? makeWindow()
         self.window = window
         model.reload()
+        let screen = window.screen ?? NSScreen.main
+        window.setContentSize(Self.defaultContentSize(for: screen))
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // 開いた直後はどこにもフォーカスを当てない（タブにフォーカス
+        // リングが出るのを防ぐ、Issue #25）。タブボタン側も
+        // .focusable(false) で受けないようにしてある。
+        window.makeFirstResponder(nil)
+    }
+
+    /// 既定サイズ [pt]: スクリーンのフレームの縦・横それぞれ
+    /// Settings.pickerScreenSizeFraction 倍（最小サイズは下回らない）。
+    /// スクリーンが特定できない場合は Settings のフォールバック値。
+    private static func defaultContentSize(for screen: NSScreen?) -> NSSize {
+        guard let frame = screen?.frame else {
+            return NSSize(width: Settings.pickerFallbackWidth, height: Settings.pickerFallbackHeight)
+        }
+        return NSSize(
+            width: max(Settings.pickerMinWidth, frame.width * Settings.pickerScreenSizeFraction),
+            height: max(Settings.pickerMinHeight, frame.height * Settings.pickerScreenSizeFraction)
+        )
     }
 
     /// ピッカーを閉じ、閉じたことを onPickerClosed で通知する。
@@ -597,11 +640,12 @@ final class TargetPickerWindowController {
     }
 
     private func makeWindow() -> NSWindow {
+        let initialSize = Self.defaultContentSize(for: NSScreen.main)
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0, y: 0,
-                width: Settings.pickerDefaultWidth,
-                height: Settings.pickerDefaultHeight
+                width: initialSize.width,
+                height: initialSize.height
             ),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
