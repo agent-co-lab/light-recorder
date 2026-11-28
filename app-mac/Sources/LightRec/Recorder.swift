@@ -295,6 +295,9 @@ final class Recorder: ObservableObject {
                 // 赤枠オーバーレイ（Issue #2）: 開始成功直後に表示し、追従を始める
                 showBorderOverlay(for: target, in: content)
                 startBorderFollowTimer(selection: selection)
+                // ポップオーバーを閉じる（FR-17）: 開始に成功したら操作パネルは
+                // 不要になるため、開いたままにしない。赤枠は除外して守る。
+                MenuBarPopover.close(excluding: borderOverlay.panelWindow)
             } catch CaptureError.targetUnavailable {
                 hideBorderOverlay()
                 phase = .idle
@@ -339,6 +342,9 @@ final class Recorder: ObservableObject {
                         self.errorMessage = "書き出しでエラーが発生しました: \(error.localizedDescription)"
                     }
                     self.phase = .idle
+                    // ポップオーバーが開いたままなら閉じてからダイアログを出す
+                    // （FR-17）。終了時に新たに開く挙動は入れない。
+                    MenuBarPopover.close(excluding: self.borderOverlay.panelWindow)
                     // 変換確認ダイアログ（Issue #3）はファイル確定が終わってから
                     // 出す（確定処理＝P4 をダイアログで妨げない）。書き出しエラーが
                     // あった場合は変換対象として扱わず、ダイアログも出さない。
