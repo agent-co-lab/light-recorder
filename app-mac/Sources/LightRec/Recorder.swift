@@ -164,6 +164,9 @@ final class Recorder: ObservableObject {
     private var encoder: VideoEncoder?
     private var writer: MovieWriter?
     private var recordingStartedAt: Date?
+    /// 現セッションで使っている画質係数の決定結果（Issue #31）。
+    /// 開始時に1回だけ解決して保持し、確定ログで「使った係数」として出す。
+    private var sessionVideoBitsPerPixel: Settings.ResolvedVideoBitsPerPixel?
     private var timer: Timer?
     private var encoderDroppedFrames = 0
 
@@ -344,9 +347,23 @@ final class Recorder: ObservableObject {
                 // 寸法決定の計装（Issue #17）: 決定寸法とその内訳を1回だけ出す
                 print(target.dimensionLogLine)
 
+                // 画質係数の決定（Issue #31）: セッション開始時に1回だけ
+                // 解決し、エンコーダへ明示的に渡す。UserDefaults の実験用
+                // 上書きがあればそれを使い、異常値なら既定へフォールバック
+                // した旨もログに残す（録り比べ時に条件を取り違えないため）。
+                let bpp = Settings.resolveVideoBitsPerPixel()
+                self.sessionVideoBitsPerPixel = bpp
+                if bpp.source == .invalidOverrideFallback {
+                    print("[LightRec] video bpp override invalid raw=\(bpp.rawOverride ?? .nan) -> fallback to default \(Settings.videoBitsPerPixel)")
+                }
+                let averageBitRateBps = Settings.videoAverageBitRateBps(
+                    width: target.pixelWidth, height: target.pixelHeight, bitsPerPixel: bpp.value
+                )
+                print("[LightRec] video bpp=\(bpp.value) source=\(bpp.sourceLabel) avgBitRate=\(String(format: "%.2f", Double(averageBitRateBps) / 1_000_000))Mbps")
+
                 let outputURL = try Self.makeOutputURL()
                 let writer = try MovieWriter(outputURL: outputURL, videoWidth: target.pixelWidth, videoHeight: target.pixelHeight)
-                let encoder = try VideoEncoder(width: target.pixelWidth, height: target.pixelHeight)
+                let encoder = try VideoEncoder(width: target.pixelWidth, height: target.pixelHeight, bitsPerPixel: bpp.value)
 
                 // 配線: SCK →（映像）VT → Writer /（音声）Writer
                 encoder.onEncodedSample = { [weak writer] sample in
@@ -419,6 +436,9 @@ final class Recorder: ObservableObject {
         timer?.invalidate()
         timer = nil
         let finalizeStartedAt = Date()
+        // 録画時間は停止要求の時点までとする（確定処理の時間を含めない）。
+        // 確定ログ（Issue #31）の実平均ビットレート算出に使う。
+        let recordedSeconds = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? elapsedSeconds
 
         let engine = self.engine
         let encoder = self.encoder
@@ -448,6 +468,15 @@ final class Recorder: ObservableObject {
                     // 出す（確定処理＝P4 をダイアログで妨げない）。書き出しエラーが
                     // あった場合は変換対象として扱わず、ダイアログも出さない。
                     if writer?.error == nil, let savedURL = self.lastSavedURL {
+                        // 確定ログ（Issue #31）: 画質係数の実測比較のため、
+                        // ファイルサイズ・録画時間・実平均ビットレート・
+                        // 使った係数を1行で出す（3条件分をそのままコピー
+                        // して並べられる形にする）
+                        let fileBytes = Int64((try? savedURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                        if let bpp = self.sessionVideoBitsPerPixel, fileBytes > 0, recordedSeconds > 0 {
+                            let avgMbps = Double(fileBytes) * 8 / recordedSeconds / 1_000_000
+                            print("[LightRec] recorded bpp=\(bpp.value) source=\(bpp.sourceLabel) size=\(fileBytes)bytes (\(String(format: "%.2f", Double(fileBytes) / 1_000_000))MB) duration=\(String(format: "%.1f", recordedSeconds))s avgBitRate=\(String(format: "%.2f", avgMbps))Mbps file=\(savedURL.lastPathComponent)")
+                        }
                         self.promptRemuxAfterRecording(savedURL: savedURL)
                     }
                 }

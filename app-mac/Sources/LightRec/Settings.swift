@@ -25,7 +25,65 @@ enum Settings {
     /// 対してビットが不足し、文字が潰れて低画質に見えるため連動させる。
     /// 上げる = 文字が鮮明になるがファイルが太る。下げる = ファイルは細るが
     /// 文字の多い画面で潰れやすくなる。
+    /// 注意: 0.08 は実測根拠のない初期値。Issue #31 の実測比較
+    /// （0.08／0.05／0.03 を同じ画面で録り比べ、文字が読める下限を既定にする）
+    /// で決め直す予定であり、それまでは暫定値として扱う。
     static let videoBitsPerPixel = 0.08
+
+    /// 画質係数の実験用上書き（Issue #31）の UserDefaults キー。
+    /// `defaults write <Bundle ID> LightRecVideoBitsPerPixel -float 0.05` の
+    /// ように設定すると、アプリを再ビルドせずに係数を切り替えて録り比べ
+    /// できる。通常運用では設定しない（未設定なら既定値がそのまま使われる）。
+    static let videoBitsPerPixelOverrideKey = "LightRecVideoBitsPerPixel"
+
+    /// 上書き値の上限。これを超える値は異常値として既定へフォールバック
+    /// する（実験域 0.03〜0.08 に対して十分な余裕を持たせた値）。
+    static let videoBitsPerPixelOverrideMax = 1.0
+
+    /// 画質係数の決定結果（録画セッション開始時に1回だけ解決する、Issue #31）。
+    struct ResolvedVideoBitsPerPixel {
+        /// 実際に使う係数
+        let value: Double
+        /// 係数の出所
+        let source: Source
+        /// UserDefaults に入っていた生値（未設定なら nil）。
+        /// 異常値フォールバック時のログ用。
+        let rawOverride: Double?
+
+        enum Source {
+            /// 上書きなし。既定値を使った
+            case builtin
+            /// UserDefaults の上書きを使った
+            case userDefaultsOverride
+            /// 上書きがあったが異常値のため既定へフォールバックした
+            case invalidOverrideFallback
+        }
+
+        /// ログ用の出所表記（開始ログ・確定ログで共通に使う）
+        var sourceLabel: String {
+            switch source {
+            case .builtin: return "default"
+            case .userDefaultsOverride: return "override"
+            case .invalidOverrideFallback: return "override-invalid-fallback"
+            }
+        }
+    }
+
+    /// 画質係数を決定する。録画セッションごとに開始時1回だけ呼ぶこと
+    /// （録画中の変更は次のセッションから効く。アプリ再起動は不要）。
+    /// UserDefaults に有効な上書き（有限で 0 より大きく上限以下）があれば
+    /// それを使い、異常値なら既定へフォールバックする。
+    static func resolveVideoBitsPerPixel(
+        defaults: UserDefaults = .standard
+    ) -> ResolvedVideoBitsPerPixel {
+        guard let raw = defaults.object(forKey: videoBitsPerPixelOverrideKey) as? Double else {
+            return ResolvedVideoBitsPerPixel(value: videoBitsPerPixel, source: .builtin, rawOverride: nil)
+        }
+        guard raw.isFinite, raw > 0, raw <= videoBitsPerPixelOverrideMax else {
+            return ResolvedVideoBitsPerPixel(value: videoBitsPerPixel, source: .invalidOverrideFallback, rawOverride: raw)
+        }
+        return ResolvedVideoBitsPerPixel(value: raw, source: .userDefaultsOverride, rawOverride: raw)
+    }
 
     /// 解像度連動で求めた平均ビットレートの下限 [bit/s]。
     /// 小さいウィンドウでも文字の可読性を保つための床。
@@ -35,16 +93,19 @@ enum Settings {
     /// 巨大な画面でもファイルサイズが際限なく太らないための天井。
     static let videoMaxBitRateBps = 32_000_000
 
-    /// 平均ビットレート目標 [bit/s] を出力寸法から決める（解像度連動、ADR-0007）。
-    static func videoAverageBitRateBps(width: Int, height: Int) -> Int {
-        let raw = Double(width) * Double(height) * Double(fps) * videoBitsPerPixel
+    /// 平均ビットレート目標 [bit/s] を出力寸法と画質係数から決める
+    /// （解像度連動、ADR-0007）。係数はセッション開始時に解決した値を
+    /// 呼び出し側（Recorder 経由で VideoEncoder）が明示的に渡す（Issue #31）。
+    static func videoAverageBitRateBps(width: Int, height: Int, bitsPerPixel: Double) -> Int {
+        let raw = Double(width) * Double(height) * Double(fps) * bitsPerPixel
         return Int(min(max(raw, Double(videoMinBitRateBps)), Double(videoMaxBitRateBps)))
     }
 
     /// 瞬間ビットレート上限 [byte/s]（DataRateLimits の1秒窓）。
     /// 平均の1.5倍とし、画面遷移の瞬間にだけビットを許して平常時のサイズ増を抑える。
-    static func videoDataRateLimitBytesPerSecond(width: Int, height: Int) -> Int {
-        Int(Double(videoAverageBitRateBps(width: width, height: height)) / 8.0 * 1.5)
+    /// 平均と同じ係数で算出すること（係数が食い違うと窓だけ既定係数基準になる）。
+    static func videoDataRateLimitBytesPerSecond(width: Int, height: Int, bitsPerPixel: Double) -> Int {
+        Int(Double(videoAverageBitRateBps(width: width, height: height, bitsPerPixel: bitsPerPixel)) / 8.0 * 1.5)
     }
 
     /// キーフレーム間隔 [秒]。フラグメント間隔と一致させ、各フラグメントを
