@@ -33,11 +33,26 @@ struct LightRecApp: App {
 /// SwiftUI 側の開閉状態管理とずれる可能性は実機で確認する（VERIFICATION.md）。
 @MainActor
 enum MenuBarPopover {
+    /// 直近に close で閉じたポップオーバーのウィンドウ。reopen で前面に戻す。
+    private static var lastClosed: [NSWindow] = []
+
     static func close(excluding excludedWindow: NSWindow?) {
+        var closed: [NSWindow] = []
         for window in NSApp.windows where window.isVisible && window is NSPanel {
             if let excludedWindow, window === excludedWindow { continue }
             guard window.level != .screenSaver else { continue }
             window.orderOut(nil)
+            closed.append(window)
+        }
+        if !closed.isEmpty { lastClosed = closed }
+        AppLog.log("[LightRec] popover close: closed=\(closed.map { "\(type(of: $0))" })")
+    }
+
+    /// ポップオーバーが表示中か（close と同じ判定条件）。
+    static func isShown(excluding excludedWindow: NSWindow?) -> Bool {
+        NSApp.windows.contains { window in
+            window.isVisible && window is NSPanel && window !== excludedWindow
+                && window.level != .screenSaver
         }
     }
 
@@ -52,12 +67,31 @@ enum MenuBarPopover {
     /// - 候補がちょうど1つに特定できない場合は、誤爆を避けて何もしない
     ///   （AppLog へログだけ出す）
     static func reopen() {
+        // 閉じたウィンドウを直接前面に戻す（performClick では MenuBarExtra が
+        // 開かなかったため、実機ログを受けて方式を変更）
+        if !lastClosed.isEmpty {
+            for window in lastClosed {
+                window.orderFrontRegardless()
+                window.makeKey()
+            }
+            AppLog.log("[LightRec] popover reopen: ordered front \(lastClosed.count) window(s); panels=\(describePanels())")
+            lastClosed = []
+            return
+        }
         let buttons = statusBarButtons()
         guard buttons.count == 1, let button = buttons.first else {
             AppLog.log("[LightRec] popover reopen skipped: NSStatusBarButton candidates = \(buttons.count)")
             return
         }
         button.performClick(nil)
+        AppLog.log("[LightRec] popover reopen: performClick sent; panels=\(describePanels())")
+    }
+
+    /// 診断用: 表示中の NSPanel の一覧（クラス名・level）。
+    static func describePanels() -> String {
+        NSApp.windows.filter { $0.isVisible && $0 is NSPanel }
+            .map { "\(type(of: $0))(level=\($0.level.rawValue))" }
+            .joined(separator: ",")
     }
 
     /// 全ウィンドウのビュー階層を再帰探索し、NSStatusBarButton を集める。
@@ -205,7 +239,9 @@ private struct MenuContentView: View {
     private var savedFileSection: some View {
         if let saved = recorder.lastSavedURL {
             VStack(alignment: .leading, spacing: 4) {
-                fileRow(for: saved, remuxButton: showsRemuxButton)
+                if !recorder.sourceDeleted {
+                    fileRow(for: saved, remuxButton: showsRemuxButton)
+                }
                 switch recorder.remuxPhase {
                 case .idle:
                     EmptyView()

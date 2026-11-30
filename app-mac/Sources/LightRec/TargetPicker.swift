@@ -166,6 +166,16 @@ final class TargetPickerModel: ObservableObject {
         self.recorder = recorder
     }
 
+    /// 選択の種別に対応するタブ（画面全体→画面全体、ウィンドウ→ウィンドウ、
+    /// アプリ→アプリ）。選択が無ければ従来の既定のウィンドウタブ。
+    private static func tab(for selection: CaptureTargetSelection?) -> Tab {
+        switch selection {
+        case .display: return .displays
+        case .application: return .applications
+        case .window, .none: return .windows
+        }
+    }
+
     /// 「選択する」を押せる状態か（現在の選択が最新の一覧に存在すること）。
     var canConfirm: Bool {
         guard let selection else { return false }
@@ -180,9 +190,10 @@ final class TargetPickerModel: ObservableObject {
     func reload() {
         reloadGeneration += 1
         let generation = reloadGeneration
-        activeTab = .windows
         loadErrorMessage = nil
         selection = recorder?.targetSelection
+        // 開いたときは、いま選択中の対象の種別のタブを表示する
+        activeTab = Self.tab(for: selection)
         Task {
             do {
                 let content = try await CaptureEngine.fetchShareableContent()

@@ -125,9 +125,24 @@ final class Recorder: ObservableObject {
     /// ピッカーが閉じたとき（確定／キャンセル／×のすべて）にコントローラ
     /// から呼ばれる。こちらでポップオーバーを閉じた場合に限り再表示する。
     private func handleTargetPickerClosed() {
+        AppLog.log("[LightRec] picker closed: shouldReopen=\(shouldReopenPopoverAfterPicker) phase=\(phase)")
         guard shouldReopenPopoverAfterPicker else { return }
         shouldReopenPopoverAfterPicker = false
-        MenuBarPopover.reopen()
+        // ピッカーを閉じた直後はアクティベーションが切り替わる最中のため、
+        // 少し待ってから開く。開けていなければ（orderOut 済みのポップオーバー
+        // を SwiftUI が開いている扱いのままだとクリックが空振りする）、
+        // もう一度だけ押し直す。
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            // 録画開始などで状況が変わっていたら開かない
+            guard self.phase == .idle else { return }
+            MenuBarPopover.reopen()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            AppLog.log("[LightRec] popover reopen check: shown=\(MenuBarPopover.isShown(excluding: self.borderOverlay.panelWindow)) panels=\(MenuBarPopover.describePanels())")
+            if self.phase == .idle, !MenuBarPopover.isShown(excluding: self.borderOverlay.panelWindow) {
+                MenuBarPopover.reopen()
+            }
+        }
     }
 
     // MARK: マイクの選択（FR-03）
@@ -155,6 +170,8 @@ final class Recorder: ObservableObject {
     }
 
     @Published private(set) var remuxPhase: RemuxPhase = .idle
+    /// 変換後に元の fMP4 を削除済みか（表示で元ファイルの行を隠すために使う）
+    @Published private(set) var sourceDeleted = false
     @Published private(set) var remuxProgress: Float = 0
 
     private var remuxer: Remuxer?
@@ -328,6 +345,7 @@ final class Recorder: ObservableObject {
         droppedCount = 0
         encoderDroppedFrames = 0
         remuxPhase = .idle
+        sourceDeleted = false
         remuxProgress = 0
 
         // 開始時点の選択を控える（解決は最新の SCShareableContent に対して行う）
@@ -509,6 +527,11 @@ final class Recorder: ObservableObject {
                 let output = try await remuxer.export(source: source)
                 remuxProgress = 1
                 remuxPhase = .completed(output)
+                remuxTimer?.invalidate()
+                remuxTimer = nil
+                self.remuxer = nil
+                promptDeleteSource(source, convertedTo: output)
+                return
             } catch {
                 remuxPhase = .failed(error.localizedDescription)
             }
@@ -545,6 +568,10 @@ final class Recorder: ObservableObject {
                     // 失敗時は枠を消さず、最後に表示できた位置のまま保持する
                     return
                 }
+                // await の間に録画が停止していたら描画しない。停止処理の
+                // hideBorderOverlay の後に display すると枠が再生成され、
+                // 誰も消さずに残り続ける（停止との競合）。
+                guard self.phase == .recording else { return }
                 self.borderOverlay.display(frameInCGCoordinates: frame)
             }
         }
@@ -556,6 +583,40 @@ final class Recorder: ObservableObject {
         borderFollowTimer?.invalidate()
         borderFollowTimer = nil
         borderOverlay.hide()
+    }
+
+    // MARK: 変換後の元ファイル削除確認
+
+    /// 変換完了後に、元の fMP4 を削除するか確認する。OK なら削除し、
+    /// ロック等で削除できなければその旨をダイアログで知らせる（元ファイルは残る）。
+    private func promptDeleteSource(_ source: URL, convertedTo output: URL) {
+        let alert = NSAlert()
+        alert.messageText = "元のファイルを削除しますか？"
+        alert.informativeText = "変換が完了しました（\(output.lastPathComponent)）。元の録画ファイル \(source.lastPathComponent) を削除します。"
+        alert.addButton(withTitle: "削除する")
+        alert.addButton(withTitle: "残す")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.level = .screenSaver
+        alert.window.orderFrontRegardless()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        do {
+            // ロック（uchg）されたファイルは削除できない。原因を明示するため先に確認する
+            if (try? source.resourceValues(forKeys: [.isUserImmutableKey]))?.isUserImmutable == true {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try FileManager.default.removeItem(at: source)
+            sourceDeleted = true
+        } catch {
+            let failure = NSAlert()
+            failure.alertStyle = .warning
+            failure.messageText = "元のファイルを削除できませんでした"
+            failure.informativeText = "\(source.lastPathComponent) はロックされているか、削除する権限がない可能性があります。元のファイルはそのまま残っています。\n（\(error.localizedDescription)）"
+            failure.addButton(withTitle: "OK")
+            failure.window.level = .screenSaver
+            failure.window.orderFrontRegardless()
+            failure.runModal()
+        }
     }
 
     // MARK: 録画完了時の変換確認ダイアログ（Issue #3）
