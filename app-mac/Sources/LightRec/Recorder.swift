@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import CoreGraphics
 import CoreMedia
 import Foundation
@@ -193,6 +194,82 @@ final class Recorder: ObservableObject {
 
     var isRecording: Bool { phase == .recording }
 
+    // MARK: ライブプレビュー（FR-19）
+
+    /// ポップオーバー表示中だけ動く、録画対象の映像とマイク音量の確認表示。
+    let livePreview = LivePreview()
+    private var popoverVisible = false
+    private var livePreviewWatchdog: Timer?
+    private var cancellables = Set<AnyCancellable>()
+
+    // 録画セッションの音声診断（停止時に AppLog へ1行ずつ出す）
+    private var microphoneStats: AudioStreamStats?
+    private var systemAudioStats: AudioStreamStats?
+
+    init() {
+        // 対象またはマイクの選択が変わったら、開いている間のプレビューを作り直す。
+        // @Published は値の代入前に流れるため、Task へ逃がして代入後の値を読ませる。
+        $targetSelection
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in Task { @MainActor in self?.syncLivePreview() } }
+            .store(in: &cancellables)
+        $selectedMicrophoneOptionID
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in Task { @MainActor in self?.syncLivePreview() } }
+            .store(in: &cancellables)
+    }
+
+    /// ポップオーバーの表示／非表示が変わったとき（View 側から通知）。
+    /// 同じ値の再通知は無視する（onAppear と可視状態の監視が両方来るため）。
+    func popoverVisibilityChanged(_ visible: Bool) {
+        guard visible != popoverVisible else { return }
+        popoverVisible = visible
+        AppLog.log("[LightRec] popover visibility changed: visible=\(visible)")
+        if visible {
+            refreshPermissions()
+            // 通知が取りこぼされてもプレビューが出っぱなしにならないよう、
+            // 表示中は定期的に実際の表示状態を確認する（orderOut で閉じる経路は
+            // SwiftUI の onDisappear に届かないため。保険）。
+            livePreviewWatchdog?.invalidate()
+            let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.popoverVisible else { return }
+                    if !MenuBarPopover.isShown(excluding: self.borderOverlay.panelWindow) {
+                        self.popoverVisibilityChanged(false)
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            livePreviewWatchdog = timer
+        } else {
+            livePreviewWatchdog?.invalidate()
+            livePreviewWatchdog = nil
+        }
+        syncLivePreview()
+    }
+
+    /// 今の状態（表示中・待機中・画面収録の許可あり）に合わせてプレビューを
+    /// 開始／再開／停止する。録画中・開始処理中・停止処理中は動かさない
+    /// （本番のストリームと競合させない）。
+    private func syncLivePreview() {
+        guard popoverVisible, phase == .idle, screenAccessGranted else {
+            Task { await livePreview.stop() }
+            return
+        }
+        let selection = targetSelection
+        let microphoneDeviceID = selectedMicrophoneDeviceID
+        let captureMicrophone = microphoneAccessGranted
+        Task {
+            await livePreview.start(
+                selection: selection,
+                microphoneDeviceID: microphoneDeviceID,
+                captureMicrophone: captureMicrophone
+            )
+        }
+    }
+
     // MARK: 権限
 
     func refreshPermissions() {
@@ -355,6 +432,8 @@ final class Recorder: ObservableObject {
         // [self] を明示する（内側のコールバックの [weak self] とキャプチャの
         // 強さを揃え、ImplicitStrongCapture 警告を出さないため）
         Task { [self] in
+            // ライブプレビューの SCStream を先に止める（本番のストリームと並走させない）
+            await livePreview.stop()
             do {
                 let engine = CaptureEngine()
                 // 対象は開始時に再取得して解決する。選択したウィンドウ/アプリが
@@ -402,10 +481,18 @@ final class Recorder: ObservableObject {
                     let duration = CMSampleBufferGetDuration(sample)
                     encoder.encode(pixelBuffer: pixelBuffer, presentationTimeStamp: pts, duration: duration)
                 }
+                // 音声の診断統計（サンプル数・ピーク・形式変化。停止時に AppLog へ出す）。
+                // 計算はピークの最大値走査だけで、確保・コピーはしない。
+                let microphoneStats = AudioStreamStats()
+                let systemAudioStats = AudioStreamStats()
+                self.microphoneStats = microphoneStats
+                self.systemAudioStats = systemAudioStats
                 engine.onSystemAudio = { [weak writer] sample in
+                    systemAudioStats.record(sample)
                     writer?.appendSystemAudio(sample)
                 }
                 engine.onMicrophone = { [weak writer] sample in
+                    microphoneStats.record(sample)
                     writer?.appendMicrophone(sample)
                 }
                 engine.onError = { [weak self] error in
@@ -437,12 +524,14 @@ final class Recorder: ObservableObject {
                 phase = .idle
                 errorMessage = "選択した録画対象が見つかりませんでした（ウィンドウが閉じられた、またはアプリが終了した可能性があります）。対象を選び直してください。"
                 refreshCaptureTargets()
+                syncLivePreview()
             } catch {
                 hideBorderOverlay()
                 phase = .idle
                 // SCShareableContent の取得失敗は、ほぼ画面収録の許可不足
                 errorMessage = "開始できませんでした。画面収録の許可を確認してください。（\(error.localizedDescription)）"
                 refreshPermissions()
+                syncLivePreview()
             }
         }
     }
@@ -461,9 +550,13 @@ final class Recorder: ObservableObject {
         let engine = self.engine
         let encoder = self.encoder
         let writer = self.writer
+        let microphoneStats = self.microphoneStats
+        let systemAudioStats = self.systemAudioStats
         self.engine = nil
         self.encoder = nil
         self.writer = nil
+        self.microphoneStats = nil
+        self.systemAudioStats = nil
 
         // [self] を明示する（writer.finish の [weak self] とキャプチャの
         // 強さを揃え、ImplicitStrongCapture 警告を出さないため）
@@ -474,6 +567,17 @@ final class Recorder: ObservableObject {
                 let finalize = Date().timeIntervalSince(finalizeStartedAt)
                 Task { @MainActor in
                     guard let self else { return }
+                    // 音声の診断ログ: マイクだけ録れなかった等の事後調査用。
+                    // 値が揃うのは engine 停止後の確定時点なのでここで出す。
+                    if let microphoneStats {
+                        AppLog.log(microphoneStats.summary(name: "mic"))
+                    }
+                    if let systemAudioStats {
+                        AppLog.log(systemAudioStats.summary(name: "system"))
+                    }
+                    if let writer {
+                        AppLog.log(writer.diagnosticsSummary())
+                    }
                     self.lastFinalizeSeconds = finalize
                     if let error = writer?.error {
                         self.errorMessage = "書き出しでエラーが発生しました: \(error.localizedDescription)"

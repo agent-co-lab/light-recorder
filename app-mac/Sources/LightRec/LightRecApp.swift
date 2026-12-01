@@ -114,6 +114,137 @@ enum MenuBarPopover {
     }
 }
 
+/// 録画対象のライブプレビュー画像（FR-19）。映像が来るまでは小さな案内を出す。
+/// 横幅いっぱい・縦は対象の縦横比に合わせ、高さは上限で頭打ちにする。
+private struct LivePreviewImageView: View {
+    @ObservedObject var preview: LivePreview
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.85))
+            if let image = preview.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(preview.message ?? "プレビューを準備中…")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if preview.image != nil {
+                Text("LIVE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.red.opacity(0.85)))
+                    .padding(6)
+            }
+        }
+        .frame(height: 150)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// マイク音量の波形（FR-19）。選択中のマイクに向かって話すと、音量に応じて
+/// 波打つ。サンプルが届かない場合は、その旨を文字で出す（録ってからでは
+/// 手遅れになる「マイクが入っていない」を録画前に気づけるようにする）。
+private struct MicWaveformView: View {
+    @ObservedObject var preview: LivePreview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Canvas { context, size in
+                let count = preview.micLevels.count
+                guard count > 0 else { return }
+                let step = size.width / CGFloat(count)
+                for (index, level) in preview.micLevels.enumerated() {
+                    let height = max(2, CGFloat(level) * size.height)
+                    let rect = CGRect(
+                        x: CGFloat(index) * step + 0.75,
+                        y: (size.height - height) / 2,
+                        width: max(1, step - 1.5),
+                        height: height
+                    )
+                    let color: Color = level > 0.95 ? .orange : .green
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+                }
+            }
+            .frame(height: 28)
+            .padding(.horizontal, 4)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+
+            switch preview.micState {
+            case .off:
+                EmptyView()
+            case .waiting:
+                caption("マイクを確認中…", color: .secondary)
+            case .receiving:
+                caption("話すと波形が動きます", color: .secondary)
+            case .noSamples:
+                caption("マイクの音声が届いていません（他のアプリがマイクを使用中、または別の入力に切り替わっている可能性）", color: .orange)
+            }
+        }
+    }
+
+    private func caption(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 自分が載っているウィンドウの可視状態（occlusionState の .visible）の変化を
+/// 通知するだけの裏方ビュー。ポップオーバーの開閉検知（FR-19）に使う。
+private struct WindowVisibilityReader: NSViewRepresentable {
+    let onChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: TrackingView, context: Context) {
+        nsView.onChange = onChange
+    }
+
+    final class TrackingView: NSView {
+        var onChange: (@MainActor (Bool) -> Void)?
+        private var observer: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+                self.observer = nil
+            }
+            guard let window else { return }
+            // 初回の表示は onAppear が通知するため、ここでは変化だけを拾う
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak window] _ in
+                guard let window else { return }
+                let visible = window.occlusionState.contains(.visible)
+                MainActor.assumeIsolated { self?.onChange?(visible) }
+            }
+        }
+
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+    }
+}
+
 private struct MenuContentView: View {
     @ObservedObject var recorder: Recorder
 
@@ -141,6 +272,8 @@ private struct MenuContentView: View {
                     Text("録画対象")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    // 録画される画面のライブ表示（FR-19）。ポップオーバーを開いている間だけ流れる。
+                    LivePreviewImageView(preview: recorder.livePreview)
                     targetChip
                 }
 
@@ -153,6 +286,8 @@ private struct MenuContentView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     microphoneRow
+                    // 話すと波打つマイク音量の波形（FR-19）
+                    MicWaveformView(preview: recorder.livePreview)
                 }
             }
 
@@ -228,7 +363,17 @@ private struct MenuContentView: View {
         .onAppear {
             recorder.refreshPermissions()
             recorder.refreshCaptureTargets()
+            recorder.popoverVisibilityChanged(true)
         }
+        .onDisappear {
+            recorder.popoverVisibilityChanged(false)
+        }
+        // ポップオーバーは orderOut で閉じ、orderFront で再表示する経路があり
+        // （MenuBarPopover）、その開閉は onAppear / onDisappear に届かない。
+        // ウィンドウの可視状態の変化で補う。
+        .background(WindowVisibilityReader { visible in
+            recorder.popoverVisibilityChanged(visible)
+        })
     }
 
     /// 保存済みファイルと後変換（通常MP4へのリマックス）の表示（Issue #13）。

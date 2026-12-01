@@ -20,6 +20,9 @@ final class MovieWriter {
     private(set) var droppedAudioSamples = 0
     /// セッション開始（最初のサンプル）前に届いて捨てた音声サンプル数
     private(set) var droppedPreSessionAudioSamples = 0
+    /// AVAssetWriterInput.append が false を返した音声サンプル数（トラック別）
+    private(set) var appendFailedMicrophoneSamples = 0
+    private(set) var appendFailedSystemAudioSamples = 0
 
     private let queue = DispatchQueue(label: "jp.lightrec.writer")
     private let writer: AVAssetWriter
@@ -133,7 +136,28 @@ final class MovieWriter {
             droppedAudioSamples += 1
             return
         }
-        input.append(sampleBuffer)
+        // append の失敗（形式不一致・writer の異常等）は黙って握りつぶさず数える。
+        // 以前は戻り値を見ておらず、マイクだけ書けていなくても気づけなかった。
+        if !input.append(sampleBuffer) {
+            if input === microphoneInput {
+                appendFailedMicrophoneSamples += 1
+            } else {
+                appendFailedSystemAudioSamples += 1
+            }
+        }
+    }
+
+    /// 書き出し側の診断要約（録画停止時に AppLog へ出す）。
+    /// 直列キュー上の値を読むため queue.sync で取る。finish の完了通知など、
+    /// 当キュー以外から呼ぶこと（キュー上から呼ぶとデッドロックする）。
+    func diagnosticsSummary() -> String {
+        queue.sync {
+            "[LightRec] writer audio: preSessionDropped=\(droppedPreSessionAudioSamples) "
+                + "notReadyDropped=\(droppedAudioSamples) "
+                + "appendFailed(mic)=\(appendFailedMicrophoneSamples) "
+                + "appendFailed(system)=\(appendFailedSystemAudioSamples) "
+                + "status=\(writer.status.rawValue) error=\(writer.error.map { $0.localizedDescription } ?? "none")"
+        }
     }
 
     private func startSessionIfNeeded(with sampleBuffer: CMSampleBuffer) {

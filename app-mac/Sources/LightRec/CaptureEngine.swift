@@ -41,15 +41,7 @@ final class CaptureEngine: NSObject {
         // 録画対象ごとのフィルタ（SPEC: 画面全体／特定ウィンドウ／特定アプリ）。
         // 自アプリ（録画アプリ自身）の音は除外する
         // （自アプリの通知音・再生音の回り込み防止、ADR-0008）。
-        let filter: SCContentFilter
-        switch target {
-        case .display(let display):
-            filter = SCContentFilter(display: display, excludingWindows: [])
-        case .window(let window):
-            filter = SCContentFilter(desktopIndependentWindow: window)
-        case .application(let app, let display):
-            filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
-        }
+        let filter = Self.contentFilter(for: target)
 
         let config = SCStreamConfiguration()
         // 解像度は等倍（D1）。寸法の決め方は対象ごとに CaptureTarget 側で定義する。
@@ -99,6 +91,30 @@ final class CaptureEngine: NSObject {
         try await stream.startCapture()
     }
 
+    /// 録画対象ごとの SCContentFilter（SPEC: 画面全体／特定ウィンドウ／特定アプリ）。
+    /// 録画本体とポップオーバーのライブプレビュー（LivePreview）で同じ形を使う。
+    /// - excludingApplications: 画面全体対象のときだけ効く除外アプリ。プレビューが
+    ///   自アプリ（ポップオーバー）を映すと「画面の中に画面」が無限に連なるため、
+    ///   プレビュー側だけが自アプリを渡す。録画本体は何も除外しない（従来どおり）。
+    static func contentFilter(
+        for target: CaptureTarget,
+        excludingApplications: [SCRunningApplication] = []
+    ) -> SCContentFilter {
+        switch target {
+        case .display(let display):
+            if excludingApplications.isEmpty {
+                return SCContentFilter(display: display, excludingWindows: [])
+            }
+            return SCContentFilter(
+                display: display, excludingApplications: excludingApplications, exceptingWindows: []
+            )
+        case .window(let window):
+            return SCContentFilter(desktopIndependentWindow: window)
+        case .application(let app, let display):
+            return SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        }
+    }
+
     func stop() async {
         guard let stream else { return }
         self.stream = nil
@@ -121,7 +137,7 @@ extension CaptureEngine: SCStreamOutput {
         case .screen:
             // 完全なフレームだけを先へ渡す（Apple 公式サンプルと同じ判定）。
             // idle / blank 等は「ドロップ」ではなく元々中身のない通知なので数えない。
-            guard isCompleteFrame(sampleBuffer) else { return }
+            guard Self.isCompleteFrame(sampleBuffer) else { return }
             onVideoFrame?(sampleBuffer)
         case .audio:
             onSystemAudio?(sampleBuffer)
@@ -134,7 +150,7 @@ extension CaptureEngine: SCStreamOutput {
 
     /// SCStreamFrameInfo の status が .complete かどうか。
     /// 添付情報が取れない場合は安全側に倒して「完全」とみなす（録画を止めない）。
-    private func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let first = attachments.first,
               let statusRaw = first[SCStreamFrameInfo.status] as? Int,

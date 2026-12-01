@@ -16,5 +16,6 @@
 | [ADR-0010](0010-capture-target-and-mic-selection.md) | 録画対象とマイクはアプリ内で列挙して選択し、開始時に再解決する | Accepted |
 | [ADR-0011](0011-thumbnail-target-picker.md) | 対象選択UIをサムネイルピッカー（別パネル＋SCScreenshotManager）にする | Accepted |
 | [ADR-0012](0012-bpp-coefficient-003-measured.md) | 画質係数（bpp）の既定値を実測比較で 0.03 に決定する | Accepted |
+| [ADR-0013](0013-live-preview-and-audio-diagnostics.md) | 録画前のライブプレビュー（映像＋マイク波形）を本番と同じ SCStream 方式で出し、音声診断ログを残す | Accepted |
 
 未決事項（ADR化は決定してから）: SPEC.md §11 の D2 の最終確認状況、D3（音声トラック分離かミックスか）、D5（保存先・命名規則）。
