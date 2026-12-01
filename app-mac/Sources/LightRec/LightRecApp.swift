@@ -261,6 +261,8 @@ private struct MenuContentView: View {
             Text(recorder.estimateText())
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                // 同上: 長い見積り文も見切れず折り返す
+                .fixedSize(horizontal: false, vertical: true)
 
             if !recorder.isRecording {
                 // 録画対象の選択（FR-18 / Issue #20）: 現在の選択をサムネイル付き
@@ -606,6 +608,8 @@ private struct MenuContentView: View {
         Text("録画には通知音などシステムのすべての音が入ります。集中モードの利用がおすすめです。")
             .font(.caption2)
             .foregroundStyle(.secondary)
+            // 幅固定のポップオーバーで見切れないよう、縦に伸ばして折り返す
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var formattedElapsed: String {
